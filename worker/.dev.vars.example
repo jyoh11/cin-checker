@@ -1,0 +1,3 @@
+# Copy this file to .dev.vars for local testing with `wrangler dev`.
+# NEVER commit .dev.vars to GitHub!
+DATA_GOV_API_KEY=your_data_gov_in_api_key_here
