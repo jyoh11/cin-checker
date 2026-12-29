@@ -124,6 +124,11 @@
       reasons: [],
       warnings: [],
       segments: [],
+      registryStatus: 'skipped', // 'skipped' | 'unverified' | 'checking' | 'verified' | 'not_found' | 'unsupported' | 'error'
+      registryRecord: null,
+      registryMessage: null,
+      registrySource: null,
+      registrySnapshotDate: null,
     };
   }
 
@@ -207,6 +212,7 @@
 
     if (result.reasons.length === 0) {
       result.status = 'Valid';
+      result.registryStatus = 'unverified';
     } else {
       result.companyType = 'N/A';
       result.companyTypeShort = 'N/A';
@@ -389,6 +395,7 @@
 
     if (result.reasons.length === 0) {
       result.status = 'Valid';
+      result.registryStatus = 'unverified';
     }
     return result;
   }
@@ -505,7 +512,10 @@
     const headers = [
       'Line',
       'Input',
-      'Status',
+      'Format Status',
+      'Registry Status',
+      'Registered Name',
+      'MCA Company Status',
       'Entity',
       'Listed/Unlisted',
       'State',
@@ -525,6 +535,9 @@
           r.lineNumber || '',
           r.normalized,
           r.status,
+          r.registryStatus || '',
+          r.registryRecord && r.registryRecord.companyName ? r.registryRecord.companyName : '',
+          r.registryRecord && r.registryRecord.companyStatus ? r.registryRecord.companyStatus : '',
           r.entityKind,
           r.listingStatus,
           r.state,
@@ -548,7 +561,10 @@
     const headers = [
       'Line',
       'Identifier',
-      'Status',
+      'Format Status',
+      'Registry Status',
+      'Registered Name',
+      'MCA Company Status',
       'Entity',
       'Listed/Unlisted',
       'State',
@@ -565,6 +581,9 @@
           r.lineNumber || '',
           r.normalized,
           r.status,
+          r.registryStatus || '',
+          r.registryRecord && r.registryRecord.companyName ? r.registryRecord.companyName : '',
+          r.registryRecord && r.registryRecord.companyStatus ? r.registryRecord.companyStatus : '',
           r.entityKind,
           r.listingStatus,
           r.state,
