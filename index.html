@@ -102,6 +102,40 @@
           </div>
         </div>
 
+        <div class="registry-bar" id="registryBar">
+          <div class="registry-bar-main">
+            <div class="registry-status-info">
+              <span class="registry-dot" id="registryDot" aria-hidden="true"></span>
+              <span id="registryStatusText">
+                <strong>Registry check:</strong> Not connected — showing offline format checks only.
+              </span>
+            </div>
+            <div class="registry-bar-actions">
+              <button type="button" class="text-link" id="toggleConfigBtn">Configure proxy</button>
+              <button type="button" class="btn-outline-sm" id="verifyRegistryBtn" hidden>Verify on data.gov.in</button>
+            </div>
+          </div>
+
+          <div class="registry-config" id="registryConfig" hidden>
+            <p class="registry-config-note">
+              CINs have no check digit, so format validation alone cannot detect fabricated years or serial numbers.
+              Deploy <code>worker/index.js</code> to Cloudflare Workers with your free <strong>data.gov.in</strong> API key, then paste the Worker URL below (it stays in your browser's local storage).
+            </p>
+            <div class="registry-config-row">
+              <input
+                type="url"
+                id="proxyUrlInput"
+                class="proxy-input"
+                placeholder="https://cin-checker-proxy.<your-subdomain>.workers.dev"
+                aria-label="Cloudflare Worker proxy URL"
+              />
+              <button type="button" id="saveProxyBtn" class="btn-purple-sm">Save &amp; test</button>
+              <button type="button" id="resetProxyBtn" class="btn-ghost-sm">Clear</button>
+            </div>
+            <p class="registry-config-feedback" id="proxyFeedback" hidden></p>
+          </div>
+        </div>
+
         <section id="resultsSection" class="results-section" hidden>
           <div class="results-head">
             <div>
@@ -116,17 +150,19 @@
 
           <div class="mini-stats" aria-label="Summary counts">
             <div class="mini-stat"><span class="ms-label">Total</span><strong id="kpiTotal">0</strong></div>
-            <div class="mini-stat ms-valid"><span class="ms-label">Valid</span><strong id="kpiValid">0</strong></div>
-            <div class="mini-stat ms-invalid"><span class="ms-label">Invalid</span><strong id="kpiInvalid">0</strong></div>
-            <div class="mini-stat"><span class="ms-label">Companies</span><strong id="kpiCompanies">0</strong></div>
-            <div class="mini-stat"><span class="ms-label">LLPs</span><strong id="kpiLlps">0</strong></div>
-            <div class="mini-stat"><span class="ms-label">Listed</span><strong id="kpiListed">0</strong></div>
+            <div class="mini-stat ms-valid"><span class="ms-label">Format valid</span><strong id="kpiValid">0</strong></div>
+            <div class="mini-stat ms-invalid"><span class="ms-label">Invalid format</span><strong id="kpiInvalid">0</strong></div>
+            <div class="mini-stat ms-verified"><span class="ms-label">Verified</span><strong id="kpiVerified">—</strong></div>
+            <div class="mini-stat ms-notfound"><span class="ms-label">Not found</span><strong id="kpiNotFound">—</strong></div>
+            <div class="mini-stat"><span class="ms-label">Companies / LLPs</span><strong id="kpiSplit">0 / 0</strong></div>
           </div>
 
           <div class="toolbar">
             <div class="filter-track" role="group" aria-label="Filter results">
               <button type="button" class="chip active" data-filter="all">All</button>
-              <button type="button" class="chip" data-filter="valid">Valid</button>
+              <button type="button" class="chip" data-filter="verified">Verified</button>
+              <button type="button" class="chip" data-filter="not_found">Not found</button>
+              <button type="button" class="chip" data-filter="valid">Format valid</button>
               <button type="button" class="chip" data-filter="invalid">Invalid</button>
               <button type="button" class="chip" data-filter="company">Companies</button>
               <button type="button" class="chip" data-filter="llp">LLPs</button>
@@ -137,7 +173,7 @@
               type="search"
               id="searchInput"
               class="search-input"
-              placeholder="Search ID, state, type, error..."
+              placeholder="Search ID, company, state, error..."
               aria-label="Search results"
             />
           </div>
@@ -149,6 +185,7 @@
                   <th class="col-line">#</th>
                   <th class="col-id">Identifier</th>
                   <th class="col-status">Status</th>
+                  <th class="col-registry">Registry (data.gov.in)</th>
                   <th class="col-entity">Entity</th>
                   <th class="col-listing">Listing</th>
                   <th class="col-state">State</th>
@@ -167,7 +204,7 @@
 
           <div class="table-footer">
             <span id="showingCount">Showing 0 rows</span>
-            <span>All checks run locally in your browser.</span>
+            <span id="footerModeNote">Format checks run locally; configure the proxy above to cross-check authorized data.gov.in records.</span>
           </div>
         </section>
 
@@ -243,6 +280,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
+  <script src="config.js"></script>
   <script src="validator.js"></script>
   <script src="app.js"></script>
 </body>
