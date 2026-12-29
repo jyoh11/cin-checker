@@ -2,8 +2,14 @@
   'use strict';
 
   const checker = window.CINChecker;
+  const appConfig = window.CIN_CHECKER_CONFIG || {};
+  const STORAGE_KEY = 'cin_checker_proxy_url';
+  const DEFAULT_MCA_PORTAL =
+    appConfig.mcaPortalUrl || 'https://www.mca.gov.in/content/mca/global/en/mca/master-data/MDS.html';
 
   const SAMPLE_DATA = [
+    'L32102KA1945PLC020800',
+    'L32102KA1955PLC020800',
     'L17110MH1973PLC019786',
     'U72200KA2015PTC081234',
     'U74999DL2020OPC361234',
@@ -17,8 +23,6 @@
     'AAA1234',
     'X12A45ZZ2030XYZ000000',
     'L17110MH1973PLC01978',
-    'L72200KA2020PTC081234',
-    'L17110MH1973PLC019786',
   ].join('\n');
 
   const inputText = document.getElementById('inputText');
@@ -31,11 +35,23 @@
   const resultsBody = document.getElementById('resultsBody');
   const emptyFilter = document.getElementById('emptyFilter');
   const showingCount = document.getElementById('showingCount');
+  const footerModeNote = document.getElementById('footerModeNote');
   const searchInput = document.getElementById('searchInput');
   const copyTsvBtn = document.getElementById('copyTsvBtn');
   const downloadCsvBtn = document.getElementById('downloadCsvBtn');
   const toastEl = document.getElementById('toast');
   const filterChips = Array.from(document.querySelectorAll('.chip'));
+
+  // Registry proxy controls
+  const registryBar = document.getElementById('registryBar');
+  const registryStatusText = document.getElementById('registryStatusText');
+  const toggleConfigBtn = document.getElementById('toggleConfigBtn');
+  const verifyRegistryBtn = document.getElementById('verifyRegistryBtn');
+  const registryConfig = document.getElementById('registryConfig');
+  const proxyUrlInput = document.getElementById('proxyUrlInput');
+  const saveProxyBtn = document.getElementById('saveProxyBtn');
+  const resetProxyBtn = document.getElementById('resetProxyBtn');
+  const proxyFeedback = document.getElementById('proxyFeedback');
 
   // Tabs
   const tabBtnChecker = document.getElementById('tabBtnChecker');
@@ -50,14 +66,65 @@
   const kpiTotal = document.getElementById('kpiTotal');
   const kpiValid = document.getElementById('kpiValid');
   const kpiInvalid = document.getElementById('kpiInvalid');
-  const kpiCompanies = document.getElementById('kpiCompanies');
-  const kpiLlps = document.getElementById('kpiLlps');
-  const kpiListed = document.getElementById('kpiListed');
+  const kpiVerified = document.getElementById('kpiVerified');
+  const kpiNotFound = document.getElementById('kpiNotFound');
+  const kpiSplit = document.getElementById('kpiSplit');
 
   let currentResults = [];
   let activeFilter = 'all';
   let expandedIndex = null;
   let toastTimer = null;
+  let isVerifying = false;
+
+  function normalizeBaseUrl(raw) {
+    return String(raw || '').trim().replace(/\/+$/, '');
+  }
+
+  function getStoredProxyUrl() {
+    try {
+      return normalizeBaseUrl(localStorage.getItem(STORAGE_KEY) || '');
+    } catch {
+      return '';
+    }
+  }
+
+  function getProxyUrl() {
+    return getStoredProxyUrl() || normalizeBaseUrl(appConfig.registryApiUrl || '');
+  }
+
+  function setStoredProxyUrl(url) {
+    try {
+      if (url) localStorage.setItem(STORAGE_KEY, url);
+      else localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // Ignore storage errors (e.g. private browsing)
+    }
+  }
+
+  function updateRegistryBarUi() {
+    const url = getProxyUrl();
+    if (url) {
+      registryBar.classList.add('is-connected');
+      registryStatusText.innerHTML =
+        `<strong>Registry check:</strong> Connected to <code>${escapeHtml(url)}</code> (data.gov.in proxy).`;
+      verifyRegistryBtn.hidden = currentResults.length === 0;
+      footerModeNote.textContent = 'Registry lookups run via your configured data.gov.in proxy.';
+    } else {
+      registryBar.classList.remove('is-connected');
+      registryStatusText.innerHTML =
+        '<strong>Registry check:</strong> Not connected — showing offline format checks only.';
+      verifyRegistryBtn.hidden = true;
+      footerModeNote.textContent =
+        'Format checks run locally; configure the proxy above to cross-check authorized data.gov.in records.';
+    }
+  }
+
+  function setProxyFeedback(message, kind) {
+    proxyFeedback.hidden = !message;
+    proxyFeedback.textContent = message || '';
+    proxyFeedback.classList.remove('ok', 'err');
+    if (kind) proxyFeedback.classList.add(kind);
+  }
 
   function escapeHtml(str) {
     return String(str == null ? '' : str)
@@ -74,7 +141,7 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       toastEl.hidden = true;
-    }, 2400);
+    }, 2600);
   }
 
   function switchTab(name) {
@@ -118,6 +185,29 @@
       .join('');
   }
 
+  function updateKpis() {
+    const total = currentResults.length;
+    const valid = currentResults.filter((r) => r.status === 'Valid').length;
+    const invalid = total - valid;
+    const companies = currentResults.filter((r) => r.entityKind === 'Company').length;
+    const llps = currentResults.filter((r) => r.entityKind === 'LLP').length;
+    const verified = currentResults.filter((r) => r.registryStatus === 'verified').length;
+    const notFound = currentResults.filter((r) => r.registryStatus === 'not_found').length;
+    const hasAnyRegistryResult = currentResults.some(
+      (r) =>
+        r.registryStatus === 'verified' ||
+        r.registryStatus === 'not_found' ||
+        r.registryStatus === 'error'
+    );
+
+    kpiTotal.textContent = String(total);
+    kpiValid.textContent = String(valid);
+    kpiInvalid.textContent = String(invalid);
+    kpiVerified.textContent = hasAnyRegistryResult ? String(verified) : '—';
+    kpiNotFound.textContent = hasAnyRegistryResult ? String(notFound) : '—';
+    kpiSplit.textContent = `${companies} / ${llps}`;
+  }
+
   function formatIdentifierHtml(row) {
     if (row.entityKind === 'Company' && row.normalized.length === 21 && row.status === 'Valid') {
       const v = row.normalized;
@@ -133,11 +223,70 @@
     return escapeHtml(row.normalized);
   }
 
+  function getStatusBadgeHtml(row) {
+    if (row.status === 'Invalid') {
+      return '<span class="badge badge-invalid">Invalid</span>';
+    }
+    if (row.registryStatus === 'verified') {
+      return '<span class="badge badge-verified">Verified</span>';
+    }
+    if (row.registryStatus === 'not_found') {
+      return '<span class="badge badge-notfound">Not found</span>';
+    }
+    return '<span class="badge badge-format-valid">Format valid</span>';
+  }
+
+  function getRegistryCellHtml(row) {
+    if (row.status === 'Invalid') {
+      return '<span class="muted">Skipped</span>';
+    }
+    if (row.registryStatus === 'checking') {
+      return '<span class="badge badge-checking">Checking...</span>';
+    }
+    if (row.registryStatus === 'verified' && row.registryRecord) {
+      const rec = row.registryRecord;
+      const nameHtml = rec.companyName
+        ? `<span class="reg-company-name">${escapeHtml(rec.companyName)}</span>`
+        : '<span class="badge badge-verified">Found</span>';
+      const metaParts = [];
+      if (rec.companyStatus) metaParts.push(rec.companyStatus);
+      if (rec.registrationDate) metaParts.push(`Reg: ${rec.registrationDate}`);
+      const metaHtml = metaParts.length
+        ? `<span class="reg-meta">${escapeHtml(metaParts.join(' · '))}</span>`
+        : '';
+      return `${nameHtml}${metaHtml}`;
+    }
+    if (row.registryStatus === 'not_found') {
+      return (
+        '<span class="badge badge-notfound">Not in snapshot</span>' +
+        `<a class="mca-link" href="${escapeHtml(DEFAULT_MCA_PORTAL)}" target="_blank" rel="noopener noreferrer">Check on MCA ↗</a>`
+      );
+    }
+    if (row.registryStatus === 'unsupported') {
+      return (
+        '<span class="badge badge-warn">Not configured</span>' +
+        `<span class="reg-meta">${escapeHtml(row.registryMessage || 'No dataset configured')}</span>`
+      );
+    }
+    if (row.registryStatus === 'error') {
+      return (
+        '<span class="badge badge-warn">Lookup failed</span>' +
+        `<span class="reg-meta">${escapeHtml(row.registryMessage || 'Proxy error')}</span>`
+      );
+    }
+    return (
+      '<span class="muted">Unverified</span><br />' +
+      `<a class="mca-link" href="${escapeHtml(DEFAULT_MCA_PORTAL)}" target="_blank" rel="noopener noreferrer">Verify on MCA ↗</a>`
+    );
+  }
+
   function getFilteredResults() {
     const q = searchInput.value.trim().toLowerCase();
     return currentResults
       .map((row, idx) => ({ row, idx }))
       .filter(({ row }) => {
+        if (activeFilter === 'verified' && row.registryStatus !== 'verified') return false;
+        if (activeFilter === 'not_found' && row.registryStatus !== 'not_found') return false;
         if (activeFilter === 'valid' && row.status !== 'Valid') return false;
         if (activeFilter === 'invalid' && row.status !== 'Invalid') return false;
         if (activeFilter === 'company' && row.entityKind !== 'Company') return false;
@@ -148,6 +297,9 @@
         const haystack = [
           row.normalized,
           row.status,
+          row.registryStatus,
+          row.registryRecord && row.registryRecord.companyName ? row.registryRecord.companyName : '',
+          row.registryRecord && row.registryRecord.companyStatus ? row.registryRecord.companyStatus : '',
           row.entityKind,
           row.listingStatus,
           row.state,
@@ -162,6 +314,37 @@
           .toLowerCase();
         return haystack.includes(q);
       });
+  }
+
+  function renderDetailRegistryHtml(row) {
+    if (row.registryStatus === 'verified' && row.registryRecord) {
+      const r = row.registryRecord;
+      const lines = [
+        r.companyName ? `<strong>${escapeHtml(r.companyName)}</strong>` : '<strong>Registered entity found</strong>',
+        r.companyStatus ? `Status: ${escapeHtml(r.companyStatus)}` : null,
+        r.registrationDate ? `Registration date: ${escapeHtml(r.registrationDate)}` : null,
+        r.roc ? `RoC: ${escapeHtml(r.roc)}` : null,
+        r.companyClass || r.companyCategory
+          ? `Class / Category: ${escapeHtml([r.companyClass, r.companyCategory].filter(Boolean).join(' · '))}`
+          : null,
+        r.registeredAddress ? `Address: ${escapeHtml(r.registeredAddress)}` : null,
+        row.registrySnapshotDate ? `Source: data.gov.in (snapshot ${escapeHtml(row.registrySnapshotDate)})` : 'Source: data.gov.in',
+      ].filter(Boolean);
+      return `<div class="detail-registry-card">${lines.join('<br />')}</div>`;
+    }
+    if (row.registryStatus === 'not_found') {
+      return `<div class="detail-registry-card"><strong>Not found in data.gov.in snapshot.</strong> ${escapeHtml(
+        row.registryMessage || ''
+      )} Double-check on the official <a class="mca-link" href="${escapeHtml(
+        DEFAULT_MCA_PORTAL
+      )}" target="_blank" rel="noopener noreferrer">MCA Master Data portal ↗</a>.</div>`;
+    }
+    if (row.registryStatus === 'error' || row.registryStatus === 'unsupported') {
+      return `<div class="detail-registry-card"><strong>Registry lookup note:</strong> ${escapeHtml(
+        row.registryMessage || 'Unavailable'
+      )}</div>`;
+    }
+    return '';
   }
 
   function renderTable() {
@@ -182,17 +365,14 @@
     const htmlParts = [];
     for (const { row, idx } of filtered) {
       const isExpanded = expandedIndex === idx;
-      const statusBadge =
-        row.status === 'Valid'
-          ? '<span class="badge badge-valid">Valid</span>'
-          : '<span class="badge badge-invalid">Invalid</span>';
+      const isProblem = row.status === 'Invalid' || row.registryStatus === 'not_found';
 
       const entityCell =
         row.entityKind === 'LLP'
           ? '<span class="badge badge-llp">LLP</span>'
           : row.entityKind === 'Company'
-          ? 'Company'
-          : '<span class="muted">Unknown</span>';
+            ? 'Company'
+            : '<span class="muted">Unknown</span>';
 
       let listingCell = '<span class="muted">N/A</span>';
       if (row.listingStatus === 'Listed') {
@@ -215,8 +395,8 @@
         row.year != null
           ? String(row.year)
           : row.entityKind === 'LLP' && row.status === 'Valid'
-          ? '<span class="muted">N/A</span>'
-          : '<span class="muted">—</span>';
+            ? '<span class="muted">N/A</span>'
+            : '<span class="muted">—</span>';
 
       let typeCell = `<span class="muted">${escapeHtml(row.companyType)}</span>`;
       if (row.companyType && row.companyType !== 'N/A' && row.companyType !== 'Unknown') {
@@ -225,7 +405,7 @@
           (row.companyTypeCode ? `<span class="code-pill">${escapeHtml(row.companyTypeCode)}</span>` : '');
       }
 
-      let notesHtml = '<span class="muted">OK</span>';
+      let notesHtml = '<span class="muted">Format OK</span>';
       if (row.reasons.length > 0 || row.warnings.length > 0) {
         notesHtml = '';
         if (row.reasons.length > 0) {
@@ -240,15 +420,19 @@
             row.warnings.map((w) => `<li>${escapeHtml(w)}</li>`).join('') +
             '</ul>';
         }
+      } else if (row.registryStatus === 'not_found') {
+        notesHtml =
+          '<ul class="reason-list"><li>Valid format, but not found in the authorized data.gov.in snapshot.</li></ul>';
       }
 
       htmlParts.push(`
-        <tr class="result-row ${row.status === 'Invalid' ? 'is-invalid' : ''} ${
-        isExpanded ? 'expanded' : ''
-      }" data-idx="${idx}" title="Click to toggle segment breakdown">
+        <tr class="result-row ${isProblem ? 'is-invalid' : ''} ${
+          isExpanded ? 'expanded' : ''
+        }" data-idx="${idx}" title="Click to toggle segment breakdown">
           <td class="col-line">${row.lineNumber}</td>
           <td class="col-id">${formatIdentifierHtml(row)}</td>
-          <td class="col-status">${statusBadge}</td>
+          <td class="col-status">${getStatusBadgeHtml(row)}</td>
+          <td class="col-registry">${getRegistryCellHtml(row)}</td>
           <td class="col-entity">${entityCell}</td>
           <td class="col-listing">${listingCell}</td>
           <td class="col-state">${stateCell}</td>
@@ -275,10 +459,11 @@
 
         htmlParts.push(`
           <tr class="detail-row">
-            <td colspan="9">
+            <td colspan="10">
               <div class="detail-panel">
                 <p class="detail-title">Segment breakdown — ${escapeHtml(row.normalized)}</p>
                 <div class="segment-cards">${segCards}</div>
+                ${renderDetailRegistryHtml(row)}
               </div>
             </td>
           </tr>
@@ -287,6 +472,95 @@
     }
 
     resultsBody.innerHTML = htmlParts.join('');
+  }
+
+  async function verifyCurrentBatchAgainstRegistry() {
+    const proxyUrl = getProxyUrl();
+    if (!proxyUrl || isVerifying) return;
+
+    const candidates = Array.from(
+      new Set(
+        currentResults
+          .filter((r) => r.status === 'Valid')
+          .map((r) => r.normalized)
+      )
+    );
+
+    if (candidates.length === 0) return;
+
+    isVerifying = true;
+    verifyRegistryBtn.disabled = true;
+    verifyRegistryBtn.textContent = 'Checking...';
+
+    for (const row of currentResults) {
+      if (row.status === 'Valid') {
+        row.registryStatus = 'checking';
+      }
+    }
+    renderTable();
+
+    try {
+      const resp = await fetch(`${proxyUrl}/verify-batch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifiers: candidates }),
+      });
+
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || !Array.isArray(data.results)) {
+        const msg = (data && data.error) || `Proxy returned HTTP ${resp.status}`;
+        for (const row of currentResults) {
+          if (row.status === 'Valid') {
+            row.registryStatus = 'error';
+            row.registryMessage = msg;
+          }
+        }
+        showToast(`Registry lookup failed: ${msg}`);
+      } else {
+        const byId = new Map();
+        for (const item of data.results) {
+          byId.set(String(item.identifier || '').toUpperCase(), item);
+        }
+
+        let verifiedCount = 0;
+        let notFoundCount = 0;
+        for (const row of currentResults) {
+          if (row.status !== 'Valid') continue;
+          const match = byId.get(row.normalized);
+          if (!match) {
+            row.registryStatus = 'error';
+            row.registryMessage = 'No response returned for this ID (batch limit may apply).';
+            continue;
+          }
+          row.registryStatus = match.registryStatus || 'error';
+          row.registryRecord = match.record || null;
+          row.registryMessage = match.message || null;
+          row.registrySource = match.source || 'data.gov.in';
+          row.registrySnapshotDate = match.snapshotDate || null;
+          if (row.registryStatus === 'verified') verifiedCount++;
+          if (row.registryStatus === 'not_found') notFoundCount++;
+        }
+
+        showToast(
+          `Registry check done: ${verifiedCount} verified, ${notFoundCount} not found.`
+        );
+      }
+    } catch (err) {
+      const msg = err && err.message ? err.message : 'Network or CORS error calling proxy.';
+      for (const row of currentResults) {
+        if (row.status === 'Valid') {
+          row.registryStatus = 'error';
+          row.registryMessage = msg;
+        }
+      }
+      showToast(`Could not reach proxy: ${msg}`);
+    } finally {
+      isVerifying = false;
+      verifyRegistryBtn.disabled = false;
+      verifyRegistryBtn.textContent = 'Verify on data.gov.in';
+      updateKpis();
+      renderTable();
+    }
   }
 
   function runCheck() {
@@ -298,6 +572,7 @@
     if (currentResults.length === 0) {
       resultsSection.hidden = true;
       introChecks.hidden = false;
+      updateRegistryBarUi();
       inputText.focus();
       showToast('Paste at least one CIN or LLPIN to check.');
       return;
@@ -305,14 +580,13 @@
 
     introChecks.hidden = true;
     resultsSection.hidden = false;
-    kpiTotal.textContent = String(batch.summary.total);
-    kpiValid.textContent = String(batch.summary.valid);
-    kpiInvalid.textContent = String(batch.summary.invalid);
-    kpiCompanies.textContent = String(batch.summary.companies);
-    kpiLlps.textContent = String(batch.summary.llps);
-    kpiListed.textContent = String(batch.summary.listed);
-
+    updateRegistryBarUi();
+    updateKpis();
     renderTable();
+
+    if (getProxyUrl()) {
+      verifyCurrentBatchAgainstRegistry();
+    }
   }
 
   // Event bindings
@@ -324,6 +598,53 @@
     e.preventDefault();
     switchTab('checker');
   });
+
+  toggleConfigBtn.addEventListener('click', () => {
+    registryConfig.hidden = !registryConfig.hidden;
+    if (!registryConfig.hidden) {
+      proxyUrlInput.value = getProxyUrl();
+      proxyUrlInput.focus();
+    }
+  });
+
+  saveProxyBtn.addEventListener('click', async () => {
+    const cleaned = normalizeBaseUrl(proxyUrlInput.value);
+    if (!cleaned || !/^https?:\/\//i.test(cleaned)) {
+      setProxyFeedback('Enter a valid http(s) Worker URL (e.g. https://cin-checker-proxy.xxx.workers.dev).', 'err');
+      return;
+    }
+
+    setProxyFeedback('Testing proxy connection...', '');
+    try {
+      const resp = await fetch(`${cleaned}/health`);
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || !data.ok) {
+        setProxyFeedback(`Health check failed (HTTP ${resp.status}). Check your Worker deployment.`, 'err');
+        return;
+      }
+      setStoredProxyUrl(cleaned);
+      updateRegistryBarUi();
+      if (!data.hasApiKey) {
+        setProxyFeedback('Proxy reachable, but DATA_GOV_API_KEY secret is not set yet.', 'err');
+      } else if (!data.hasDefaultResource && (!data.configuredStates || data.configuredStates.length === 0)) {
+        setProxyFeedback('Proxy reachable & API key set, but no DATA_GOV_RESOURCE_ID is configured yet.', 'err');
+      } else {
+        setProxyFeedback('Connected to data.gov.in proxy and ready to verify CINs.', 'ok');
+        showToast('Registry proxy connected.');
+      }
+    } catch {
+      setProxyFeedback('Could not reach that URL (check URL spelling and CORS ALLOWED_ORIGIN setting).', 'err');
+    }
+  });
+
+  resetProxyBtn.addEventListener('click', () => {
+    setStoredProxyUrl('');
+    proxyUrlInput.value = '';
+    setProxyFeedback('Cleared saved proxy URL.', '');
+    updateRegistryBarUi();
+  });
+
+  verifyRegistryBtn.addEventListener('click', verifyCurrentBatchAgainstRegistry);
 
   inputText.addEventListener('input', updateLineCount);
   inputText.addEventListener('keydown', (e) => {
@@ -350,6 +671,7 @@
     filterChips.forEach((c) => c.classList.toggle('active', c.dataset.filter === 'all'));
     resultsSection.hidden = true;
     introChecks.hidden = false;
+    updateRegistryBarUi();
     updateLineCount();
     inputText.focus();
   });
@@ -369,6 +691,7 @@
   });
 
   resultsBody.addEventListener('click', (e) => {
+    if (e.target.closest('a')) return;
     const tr = e.target.closest('tr.result-row');
     if (!tr) return;
     const idx = Number(tr.dataset.idx);
@@ -411,5 +734,6 @@
   });
 
   renderReferenceTables();
+  updateRegistryBarUi();
   updateLineCount();
 })();
