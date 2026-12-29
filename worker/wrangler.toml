@@ -1,0 +1,23 @@
+name = "cin-checker-proxy"
+main = "index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+# Restrict CORS to your GitHub Pages origin in production (use "*" for local testing)
+ALLOWED_ORIGIN = "https://jyoh11.github.io"
+
+# Paste your current data.gov.in MCA Company Master Data resource UUID(s) here.
+# Search https://data.gov.in for "Company Master Data" to get the active UUID(s).
+# You can supply one UUID, comma-separated UUIDs, or use DATA_GOV_STATE_MAP below.
+DATA_GOV_RESOURCE_ID = ""
+
+# Optional: map 2-letter MCA state codes to state-specific resource UUIDs for faster lookups.
+# Example:
+# DATA_GOV_STATE_MAP = '{"KA":"<karnataka-uuid>","MH":"<maharashtra-uuid>","DL":"<delhi-uuid>"}'
+DATA_GOV_STATE_MAP = "{}"
+
+# Optional: data.gov.in LLP Master Data resource UUID for LLPIN checks.
+DATA_GOV_LLP_RESOURCE_ID = ""
+
+# IMPORTANT: Never put your API key in this file!
+# Run: npx wrangler secret put DATA_GOV_API_KEY
