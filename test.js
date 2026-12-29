@@ -188,14 +188,25 @@ test('Batch validation skips blanks, tracks line numbers, and flags duplicates',
   assert.ok(batch.results[2].warnings.some((w) => w.includes('line 1')));
 });
 
-test('CSV and TSV exports escape commas and include headers', () => {
+test('CSV and TSV exports escape commas and include registry headers', () => {
   const batch = validateBatch('L17110MH1973PLC019786\nU12345ZZ2029PTC000001', opts);
+  assert.strictEqual(batch.results[0].registryStatus, 'unverified');
+  assert.strictEqual(batch.results[1].registryStatus, 'skipped');
   const csv = toCSV(batch.results);
-  assert.ok(csv.startsWith('Line,Input,Status,Entity,Listed/Unlisted,State'));
+  assert.ok(csv.startsWith('Line,Input,Format Status,Registry Status,Registered Name,MCA Company Status,Entity,Listed/Unlisted,State'));
   assert.ok(csv.includes('Maharashtra'));
   const tsv = toTSV(batch.results);
   assert.strictEqual(tsv.split('\n').length, 3);
   assert.ok(tsv.includes('\tMaharashtra\t'));
+});
+
+test('Format-valid fabricated year CIN is still marked unverified (no check digit)', () => {
+  const realShape = validateIdentifier('L32102KA1945PLC020800', opts);
+  const fakeYear = validateIdentifier('L32102KA1955PLC020800', opts);
+  assert.strictEqual(realShape.status, 'Valid');
+  assert.strictEqual(realShape.registryStatus, 'unverified');
+  assert.strictEqual(fakeYear.status, 'Valid');
+  assert.strictEqual(fakeYear.registryStatus, 'unverified');
 });
 
 console.log(`\nAll ${passed} tests passed.`);
