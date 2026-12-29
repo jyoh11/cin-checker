@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CIN checker</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <a href="#" class="brand-logo" id="homeLink" aria-label="CIN checker home">
+          <svg class="brand-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="8.5" height="4.5" rx="1" fill="#a04ca6"/>
+            <rect x="13" y="2" width="9" height="4.5" rx="1" fill="#c07ec6"/>
+            <rect x="2" y="9.5" width="5" height="5" rx="1" fill="#c07ec6"/>
+            <rect x="9.5" y="9.5" width="12.5" height="5" rx="1" fill="#a04ca6"/>
+            <rect x="2" y="17.5" width="8.5" height="4.5" rx="1" fill="#a04ca6"/>
+            <rect x="13" y="17.5" width="9" height="4.5" rx="1" fill="#d9b2dc"/>
+          </svg>
+          <span class="brand-wordmark">CINCHECK</span>
+        </a>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <span class="topbar-section">CIN Checker</span>
+      </div>
+
+      <nav class="topbar-nav" aria-label="Secondary navigation">
+        <button type="button" class="nav-link" id="navGuideBtn">Format guide</button>
+        <a href="https://filesure.in" target="_blank" rel="noopener noreferrer" class="nav-link">
+          filesure.in <span class="ext-arrow" aria-hidden="true">↗</span>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="shell">
+    <main class="content-card">
+      <div class="tab-bar" role="tablist" aria-label="Workspace views">
+        <button
+          type="button"
+          class="tab-btn active"
+          role="tab"
+          aria-selected="true"
+          aria-controls="tabChecker"
+          id="tabBtnChecker"
+        >
+          <span class="tab-num">1</span>
+          <span>The checker</span>
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          role="tab"
+          aria-selected="false"
+          aria-controls="tabReference"
+          id="tabBtnReference"
+        >
+          <span class="tab-num">2</span>
+          <span>Format &amp; codes</span>
+        </button>
+      </div>
+
+      <!-- TAB 1: THE CHECKER -->
+      <div class="tab-panel" id="tabChecker" role="tabpanel" aria-labelledby="tabBtnChecker">
+        <div class="page-head">
+          <h1>Check CINs and LLPINs</h1>
+          <p class="lead">
+            Paste Indian company CINs (e.g. <code>L17110MH1973PLC019786</code>) and LLPINs (e.g. <code>AAA-1234</code>), one per line, to validate and decode each one.
+          </p>
+        </div>
+
+        <hr class="section-rule" />
+
+        <div class="input-callout">
+          <div class="input-callout-head">
+            <label for="inputText" class="input-label">
+              <strong>Identifiers</strong> — one per line. Blank lines are skipped and lowercase text is normalized automatically.
+            </label>
+            <span class="line-count" id="lineCount">0 lines</span>
+          </div>
+
+          <textarea
+            id="inputText"
+            class="mono-input"
+            rows="6"
+            spellcheck="false"
+            autocomplete="off"
+            placeholder="L17110MH1973PLC019786&#10;U72200KA2015PTC081234&#10;U74999DL2020OPC361234&#10;AAA-1234"
+          ></textarea>
+
+          <div class="input-actions">
+            <div class="btn-row">
+              <button type="button" id="checkBtn" class="btn-purple-sm">
+                Check identifiers
+                <kbd>Ctrl+↵</kbd>
+              </button>
+              <button type="button" id="sampleBtn" class="btn-outline-sm">Load sample data</button>
+              <button type="button" id="clearBtn" class="btn-ghost-sm">Clear</button>
+            </div>
+            <button type="button" class="text-link" id="openRefInlineBtn">View format &amp; code table →</button>
+          </div>
+        </div>
+
+        <section id="resultsSection" class="results-section" hidden>
+          <div class="results-head">
+            <div>
+              <h2>Decoded results</h2>
+              <p class="results-sub" id="resultsSub">Click any row to inspect its character-by-character breakdown.</p>
+            </div>
+            <div class="export-group">
+              <button type="button" id="copyTsvBtn" class="btn-outline-sm">Copy TSV</button>
+              <button type="button" id="downloadCsvBtn" class="btn-outline-sm">Download CSV</button>
+            </div>
+          </div>
+
+          <div class="mini-stats" aria-label="Summary counts">
+            <div class="mini-stat"><span class="ms-label">Total</span><strong id="kpiTotal">0</strong></div>
+            <div class="mini-stat ms-valid"><span class="ms-label">Valid</span><strong id="kpiValid">0</strong></div>
+            <div class="mini-stat ms-invalid"><span class="ms-label">Invalid</span><strong id="kpiInvalid">0</strong></div>
+            <div class="mini-stat"><span class="ms-label">Companies</span><strong id="kpiCompanies">0</strong></div>
+            <div class="mini-stat"><span class="ms-label">LLPs</span><strong id="kpiLlps">0</strong></div>
+            <div class="mini-stat"><span class="ms-label">Listed</span><strong id="kpiListed">0</strong></div>
+          </div>
+
+          <div class="toolbar">
+            <div class="filter-track" role="group" aria-label="Filter results">
+              <button type="button" class="chip active" data-filter="all">All</button>
+              <button type="button" class="chip" data-filter="valid">Valid</button>
+              <button type="button" class="chip" data-filter="invalid">Invalid</button>
+              <button type="button" class="chip" data-filter="company">Companies</button>
+              <button type="button" class="chip" data-filter="llp">LLPs</button>
+              <button type="button" class="chip" data-filter="listed">Listed</button>
+            </div>
+
+            <input
+              type="search"
+              id="searchInput"
+              class="search-input"
+              placeholder="Search ID, state, type, error..."
+              aria-label="Search results"
+            />
+          </div>
+
+          <div class="table-wrap">
+            <table class="results-table">
+              <thead>
+                <tr>
+                  <th class="col-line">#</th>
+                  <th class="col-id">Identifier</th>
+                  <th class="col-status">Status</th>
+                  <th class="col-entity">Entity</th>
+                  <th class="col-listing">Listing</th>
+                  <th class="col-state">State</th>
+                  <th class="col-year">Year</th>
+                  <th class="col-type">Company type</th>
+                  <th class="col-reasons">Reasons / notes</th>
+                </tr>
+              </thead>
+              <tbody id="resultsBody"></tbody>
+            </table>
+          </div>
+
+          <div class="empty-filter" id="emptyFilter" hidden>
+            No rows match the current filter.
+          </div>
+
+          <div class="table-footer">
+            <span id="showingCount">Showing 0 rows</span>
+            <span>All checks run locally in your browser.</span>
+          </div>
+        </section>
+
+        <section class="intro-checks" id="introChecks">
+          <h3>What gets checked</h3>
+          <ul class="check-list">
+            <li>Valid or not (and if not, exactly what is wrong in each segment)</li>
+            <li>Company or LLP</li>
+            <li>Listed or unlisted</li>
+            <li>State (including valid legacy and sub-ROC codes)</li>
+            <li>Year of incorporation (1850 to current year)</li>
+            <li>Company type (private, public, OPC, government, Section 8, foreign subsidiary, unlimited liability, etc.)</li>
+          </ul>
+        </section>
+      </div>
+
+      <!-- TAB 2: FORMAT & CODES -->
+      <div class="tab-panel" id="tabReference" role="tabpanel" aria-labelledby="tabBtnReference" hidden>
+        <div class="page-head">
+          <h1>Format &amp; MCA codes</h1>
+          <p class="lead">
+            Reference breakdown for Indian Corporate Identification Numbers (CIN) and Limited Liability Partnership Identification Numbers (LLPIN).
+          </p>
+        </div>
+
+        <hr class="section-rule" />
+
+        <div class="ref-section">
+          <h3>CIN structure (21 characters)</h3>
+          <div class="cin-diagram" aria-label="CIN structure diagram">
+            <span class="seg seg-listing"><b>L</b><small>Listing (1)</small></span>
+            <span class="seg seg-nic"><b>17110</b><small>NIC (5)</small></span>
+            <span class="seg seg-state"><b>MH</b><small>State (2)</small></span>
+            <span class="seg seg-year"><b>1973</b><small>Year (4)</small></span>
+            <span class="seg seg-type"><b>PLC</b><small>Type (3)</small></span>
+            <span class="seg seg-reg"><b>019786</b><small>Reg No (6)</small></span>
+          </div>
+
+          <div class="llp-callout">
+            <strong>LLPIN format (8 characters):</strong> 3 uppercase letters, a hyphen, and 4 digits — for example <code>AAA-1234</code>.
+            LLPINs are sequential IDs and do not encode listing status, state, or incorporation year.
+          </div>
+        </div>
+
+        <div class="ref-grid">
+          <div class="ref-section">
+            <h3>Company type codes (pos. 13–15)</h3>
+            <div class="mini-table-wrap">
+              <table class="mini-table" id="refTypesTable">
+                <thead>
+                  <tr><th>Code</th><th>Description</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="ref-section">
+            <h3>State &amp; RoC codes (pos. 7–8)</h3>
+            <div class="mini-table-wrap">
+              <table class="mini-table" id="refStatesTable">
+                <thead>
+                  <tr><th>Code</th><th>State / UT</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="validator.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
