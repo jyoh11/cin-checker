@@ -382,6 +382,111 @@ code {
   color: var(--purple-hover);
 }
 
+/* Registry Verification Bar */
+.registry-bar {
+  margin-top: 14px;
+  background: var(--cream-bg);
+  border: 1px solid var(--cream-border);
+  border-radius: var(--radius-md);
+  padding: 12px 16px;
+}
+
+.registry-bar.is-connected {
+  background: var(--valid-bg);
+  border-color: var(--valid-border);
+}
+
+.registry-bar-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.registry-status-info {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.85rem;
+  color: var(--text-body);
+}
+
+.registry-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: #d97706;
+  flex-shrink: 0;
+}
+
+.registry-bar.is-connected .registry-dot {
+  background: #16a34a;
+}
+
+.registry-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.registry-config {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--cream-border);
+}
+
+.registry-bar.is-connected .registry-config {
+  border-top-color: var(--valid-border);
+}
+
+.registry-config-note {
+  margin: 0 0 10px;
+  font-size: 0.8rem;
+  color: var(--text-body);
+}
+
+.registry-config-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.proxy-input {
+  flex: 1;
+  min-width: 240px;
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  padding: 8px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  outline: none;
+}
+
+.proxy-input:focus {
+  border-color: var(--purple);
+  box-shadow: 0 0 0 3px rgba(160, 76, 166, 0.14);
+}
+
+.registry-config-feedback {
+  margin: 8px 0 0;
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--text-body);
+}
+
+.registry-config-feedback.ok {
+  color: var(--valid-text);
+}
+
+.registry-config-feedback.err {
+  color: var(--invalid-text);
+}
+
 /* Initial Check List (mirrors bulleted task list in reference) */
 .intro-checks {
   margin-top: 26px;
@@ -485,6 +590,24 @@ code {
 
 .ms-invalid strong {
   color: var(--invalid-text);
+}
+
+.ms-verified {
+  background: var(--valid-bg);
+  border-color: var(--valid-border);
+}
+
+.ms-verified strong {
+  color: var(--valid-text);
+}
+
+.ms-notfound {
+  background: var(--cream-bg);
+  border-color: var(--cream-border);
+}
+
+.ms-notfound strong {
+  color: var(--cream-accent);
 }
 
 /* Toolbar */
@@ -651,6 +774,83 @@ code {
 .badge-unlisted {
   color: var(--text-body);
   background: var(--surface-muted);
+}
+
+.badge-format-valid {
+  color: #166534;
+  background: var(--valid-bg);
+  border: 1px solid var(--valid-border);
+}
+
+.badge-verified {
+  color: #065f46;
+  background: #d1fae5;
+  border: 1px solid #6ee7b7;
+}
+
+.badge-notfound {
+  color: #9f1239;
+  background: var(--invalid-bg);
+  border: 1px solid var(--invalid-border);
+}
+
+.badge-checking {
+  color: var(--purple);
+  background: var(--purple-soft);
+  border: 1px solid var(--purple-border);
+}
+
+.badge-warn {
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border: 1px solid var(--cream-border);
+}
+
+.col-registry {
+  min-width: 190px;
+}
+
+.reg-company-name {
+  display: block;
+  font-weight: 650;
+  color: var(--text);
+  font-size: 0.8rem;
+  line-height: 1.3;
+}
+
+.reg-meta {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.mca-link {
+  display: inline-block;
+  margin-top: 3px;
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: var(--purple);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.mca-link:hover {
+  color: var(--purple-hover);
+}
+
+.detail-registry-card {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  color: var(--text-body);
+}
+
+.detail-registry-card strong {
+  color: var(--text);
 }
 
 .badge-llp {
