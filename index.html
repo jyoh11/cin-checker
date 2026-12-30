@@ -72,10 +72,10 @@
 
         <hr class="section-rule" />
 
-        <div class="input-callout">
+        <div class="input-callout" id="inputDropZone">
           <div class="input-callout-head">
             <label for="inputText" class="input-label">
-              <strong>Identifiers</strong> — one per line. Blank lines are skipped and lowercase text is normalized automatically.
+              <strong>Identifiers</strong> — paste one per line, or upload / drop a <code>.csv</code> file.
             </label>
             <span class="line-count" id="lineCount">0 lines</span>
           </div>
@@ -89,12 +89,21 @@
             placeholder="L17110MH1973PLC019786&#10;U72200KA2015PTC081234&#10;U74999DL2020OPC361234&#10;AAA-1234"
           ></textarea>
 
+          <input
+            type="file"
+            id="csvFileInput"
+            accept=".csv,text/csv,.txt"
+            hidden
+            aria-label="Upload CSV file of CINs and LLPINs"
+          />
+
           <div class="input-actions">
             <div class="btn-row">
               <button type="button" id="checkBtn" class="btn-purple-sm">
                 Check identifiers
                 <kbd>Ctrl+↵</kbd>
               </button>
+              <button type="button" id="uploadCsvBtn" class="btn-outline-sm">Upload CSV</button>
               <button type="button" id="sampleBtn" class="btn-outline-sm">Load sample data</button>
               <button type="button" id="clearBtn" class="btn-ghost-sm">Clear</button>
             </div>
