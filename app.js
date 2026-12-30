@@ -79,7 +79,7 @@
 
   function updateFooterModeNote() {
     footerModeNote.textContent = getProxyUrl()
-      ? 'Cross-checked automatically against authorized data.gov.in MCA records.'
+      ? 'Cross-checked automatically against authorized MCA registry records.'
       : 'Format checks run locally in your browser.';
   }
 
@@ -215,12 +215,13 @@
         : '';
       return `${nameHtml}${metaHtml}`;
     }
-    if (row.registryStatus === 'not_found') {
-      return (
-        '<span class="badge badge-notfound">Not in snapshot</span>' +
-        `<a class="mca-link" href="${escapeHtml(DEFAULT_MCA_PORTAL)}" target="_blank" rel="noopener noreferrer">Check on MCA ↗</a>`
-      );
-    }
+      if (row.registryStatus === 'not_found') {
+        const sourceLabel = row.registrySource || 'registry';
+        return (
+          `<span class="badge badge-notfound">Not found</span>` +
+          `<a class="mca-link" href="${escapeHtml(DEFAULT_MCA_PORTAL)}" target="_blank" rel="noopener noreferrer">Check on MCA ↗</a>`
+        );
+      }
     if (row.registryStatus === 'unsupported') {
       if (row.entityKind === 'LLP') {
         return (
@@ -285,21 +286,27 @@
   function renderDetailRegistryHtml(row) {
     if (row.registryStatus === 'verified' && row.registryRecord) {
       const r = row.registryRecord;
+      const sourceLabel = row.registrySource || 'MCA Registry';
       const lines = [
         r.companyName ? `<strong>${escapeHtml(r.companyName)}</strong>` : '<strong>Registered entity found</strong>',
         r.companyStatus ? `Status: ${escapeHtml(r.companyStatus)}` : null,
         r.registrationDate ? `Registration date: ${escapeHtml(r.registrationDate)}` : null,
+        r.state ? `State: ${escapeHtml(r.state)}` : null,
         r.roc ? `RoC: ${escapeHtml(r.roc)}` : null,
         r.companyClass || r.companyCategory
           ? `Class / Category: ${escapeHtml([r.companyClass, r.companyCategory].filter(Boolean).join(' · '))}`
           : null,
+        r.directorCount ? `Directors / Partners listed: ${escapeHtml(String(r.directorCount))}` : null,
         r.registeredAddress ? `Address: ${escapeHtml(r.registeredAddress)}` : null,
-        row.registrySnapshotDate ? `Source: data.gov.in (snapshot ${escapeHtml(row.registrySnapshotDate)})` : 'Source: data.gov.in',
+        row.registrySnapshotDate
+          ? `Source: ${escapeHtml(sourceLabel)} (snapshot ${escapeHtml(row.registrySnapshotDate)})`
+          : `Source: ${escapeHtml(sourceLabel)}`,
       ].filter(Boolean);
       return `<div class="detail-registry-card">${lines.join('<br />')}</div>`;
     }
     if (row.registryStatus === 'not_found') {
-      return `<div class="detail-registry-card"><strong>Not found in data.gov.in snapshot.</strong> ${escapeHtml(
+      const sourceLabel = row.registrySource || 'registry';
+      return `<div class="detail-registry-card"><strong>Not found in ${escapeHtml(sourceLabel)}.</strong> ${escapeHtml(
         row.registryMessage || ''
       )} Double-check on the official <a class="mca-link" href="${escapeHtml(
         DEFAULT_MCA_PORTAL
@@ -361,19 +368,25 @@
       }
 
       let stateCell = `<span class="muted">${escapeHtml(row.state)}</span>`;
-      if (row.state && row.state !== 'N/A' && row.state !== 'Unknown' && row.state !== 'Not encoded in LLPIN') {
+      if (row.entityKind === 'LLP' && row.registryRecord && row.registryRecord.state) {
+        stateCell = escapeHtml(row.registryRecord.state);
+      } else if (row.state && row.state !== 'N/A' && row.state !== 'Unknown' && row.state !== 'Not encoded in LLPIN') {
         stateCell =
           `${escapeHtml(row.state)}` +
           (row.stateCode ? `<span class="code-pill">${escapeHtml(row.stateCode)}</span>` : '') +
           (row.stateNote ? `<span class="cell-sub">${escapeHtml(row.stateNote)}</span>` : '');
       }
 
-      const yearCell =
+      let yearCell =
         row.year != null
           ? String(row.year)
           : row.entityKind === 'LLP' && row.status === 'Valid'
             ? '<span class="muted">N/A</span>'
             : '<span class="muted">—</span>';
+      if (row.entityKind === 'LLP' && row.registryRecord && row.registryRecord.registrationDate) {
+        const yearMatch = String(row.registryRecord.registrationDate).match(/\b(19|20)\d{2}\b/);
+        if (yearMatch) yearCell = yearMatch[0];
+      }
 
       let typeCell = `<span class="muted">${escapeHtml(row.companyType)}</span>`;
       if (row.companyType && row.companyType !== 'N/A' && row.companyType !== 'Unknown') {
@@ -399,7 +412,7 @@
         }
       } else if (row.registryStatus === 'not_found') {
         notesHtml =
-          '<ul class="reason-list"><li>Valid format, but not found in the authorized data.gov.in snapshot.</li></ul>';
+          `<ul class="reason-list"><li>Valid format, but not found in ${escapeHtml(row.registrySource || 'the MCA registry')}.</li></ul>`;
       }
 
       htmlParts.push(`
