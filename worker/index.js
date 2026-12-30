@@ -1,25 +1,26 @@
 /**
- * Cloudflare Worker Proxy — FileSure API (CIN & LLPIN) + data.gov.in fallback
+ * Cloudflare Worker Proxy — data.gov.in (OGD India) MCA Master Data
  *
- * Keeps API keys secret on the server side, enables CORS for your GitHub Pages
- * site, and verifies format-valid CINs and LLPINs against authorized MCA data.
+ * Keeps your DATA_GOV_API_KEY secret on the server side, enables CORS for your
+ * GitHub Pages site, and checks format-valid CINs and LLPINs strictly against
+ * data.gov.in records.
  *
- * Provider selection:
- *   - If FILESURE_API_KEY is set: uses FileSure API for BOTH CINs and LLPINs
- *     (unless CIN_PROVIDER="data.gov.in" is set, in which case CINs use
- *     data.gov.in and LLPINs use FileSure).
- *   - Otherwise: falls back to data.gov.in for CINs (requires DATA_GOV_API_KEY).
+ *   - Found on data.gov.in     -> registryStatus: "verified"  (returns name, status, etc.)
+ *   - Not found on data.gov.in -> registryStatus: "not_found" ("Not in snapshot")
  *
- * Secrets (set via `wrangler.cmd secret put <NAME>` — never commit keys!):
- *   - FILESURE_API_KEY         Your FileSure key (fsk_test_... or fsk_live_...)
- *   - DATA_GOV_API_KEY         Your data.gov.in API key (fallback / CIN-only)
+ * Includes:
+ *   - Edge caching (24h for verified hits, 1h for not-found; never caches errors)
+ *   - Automatic retries with backoff on transient HTTP 429/500/502/503/504
+ *   - Gentle concurrency (2 at a time) + 9s per-request timeout
+ *
+ * Secrets (set via `wrangler.cmd secret put DATA_GOV_API_KEY`):
+ *   - DATA_GOV_API_KEY         Your API key from https://data.gov.in
  *
  * Environment Variables (wrangler.toml):
- *   - FILESURE_BASE_URL        Optional override (default: https://api.filesure.in)
- *   - CIN_PROVIDER             "auto" | "filesure" | "data.gov.in" (default: "auto")
- *   - DATA_GOV_RESOURCE_ID     Nationwide MCA Company Master Data UUID
- *   - DATA_GOV_STATE_MAP       Optional JSON map of state code -> resource UUID
- *   - DATA_GOV_LLP_RESOURCE_ID Optional data.gov.in LLP Master Data UUID
+ *   - DATA_GOV_RESOURCE_ID     MCA Company Master Data resource UUID
+ *   - DATA_GOV_STATE_MAP       Optional JSON map of 2-letter state code -> resource UUID
+ *   - DATA_GOV_LLP_RESOURCE_ID Optional separate data.gov.in LLP resource UUID
+ *   - DATA_GOV_CIN_FIELD       Optional filter field name override
  *   - ALLOWED_ORIGIN           CORS origin (e.g. "https://jyoh11.github.io")
  */
 
@@ -94,7 +95,7 @@ function pickField(record, candidates) {
   return null;
 }
 
-function normalizeDataGovRecord(record, fallbackId) {
+function normalizeRecord(record, fallbackId) {
   return {
     cin: pickField(record, ['CIN', 'cin', 'llpin', 'LLPIN', 'corporate_identification_number']) || fallbackId,
     companyName: pickField(record, ['CompanyName', 'company_name', 'name_of_company', 'llp_name', 'LLPName']),
@@ -115,38 +116,33 @@ function normalizeDataGovRecord(record, fallbackId) {
   };
 }
 
-function normalizeFileSureRecord(payload, fallbackId) {
-  const data = (payload && payload.data) || payload || {};
-  const master = data.masterData || data.master_data || {};
-  const entity = master.companyData || master.llpData || master.entityData || data.companyData || data.llpData || data;
+function getResourceIds(identifier, kind, env) {
+  const ids = [];
+  if (kind === 'LLP') {
+    const llpId = (env.DATA_GOV_LLP_RESOURCE_ID || '').trim();
+    if (llpId) ids.push(llpId);
+    // Also check the default resource if no dedicated LLP UUID is set
+    if (ids.length === 0 && env.DATA_GOV_RESOURCE_ID) {
+      for (const id of String(env.DATA_GOV_RESOURCE_ID).split(',').map((s) => s.trim()).filter(Boolean)) {
+        if (!ids.includes(id)) ids.push(id);
+      }
+    }
+    return ids;
+  }
 
-  const directors = Array.isArray(master.directors)
-    ? master.directors
-    : Array.isArray(master.partners)
-      ? master.partners
-      : [];
-
-  return {
-    cin: pickField(entity, ['cin', 'llpin', 'fcin']) || pickField(data, ['cin', 'llpin', 'fcin']) || fallbackId,
-    companyName:
-      pickField(entity, ['companyName', 'llpName', 'name', 'company']) ||
-      pickField(data, ['company', 'companyName', 'llpName', 'name']),
-    companyStatus: pickField(entity, ['status', 'companyStatus', 'llpStatus']),
-    companyClass: pickField(entity, ['class', 'companyClass']),
-    companyCategory: pickField(entity, ['category', 'companyCategory']),
-    registrationDate: pickField(entity, ['incorporationDate', 'registrationDate', 'dateOfIncorporation']),
-    state: pickField(entity, ['state', 'registeredState', 'rocState']),
-    roc: pickField(entity, ['roc', 'rocCode', 'rocName', 'registrarOfCompanies']),
-    registeredAddress: pickField(entity, ['registeredAddress', 'address', 'registeredOfficeAddress']),
-    authorizedCapital: pickField(entity, ['authorizedCapital', 'obligationOfContribution']),
-    paidUpCapital: pickField(entity, ['paidUpCapital']),
-    listingStatus: pickField(entity, ['listedState', 'listingStatus', 'listed']),
-    directorCount: directors.length || null,
-  };
+  const stateCode = identifier.slice(6, 8);
+  const stateMap = parseStateMap(env);
+  if (stateMap[stateCode]) ids.push(String(stateMap[stateCode]).trim());
+  if (env.DATA_GOV_RESOURCE_ID) {
+    for (const id of String(env.DATA_GOV_RESOURCE_ID).split(',').map((s) => s.trim()).filter(Boolean)) {
+      if (!ids.includes(id)) ids.push(id);
+    }
+  }
+  return ids;
 }
 
 function getCacheKey(namespace, identifier) {
-  return new Request(`https://cache.cin-checker.local/v2/${encodeURIComponent(namespace)}/${encodeURIComponent(identifier)}`);
+  return new Request(`https://cache.cin-checker.local/v3/${encodeURIComponent(namespace)}/${encodeURIComponent(identifier)}`);
 }
 
 async function readCachedResult(namespace, identifier) {
@@ -196,170 +192,29 @@ async function fetchWithRetry(url, init) {
   return lastResp;
 }
 
-async function verifyWithFileSure(identifier, kind, env, options = {}) {
-  const baseUrl = String(env.FILESURE_BASE_URL || 'https://api.filesure.in').trim().replace(/\/+$/, '');
-  const idType = kind === 'LLP' ? 'llpin' : 'cin';
-  const isTestKey = env.FILESURE_API_KEY.startsWith('fsk_test_');
-  const cacheNs = `filesure-${isTestKey ? 'test' : 'live'}`;
-  const allowPaidLlp = Boolean(options.allowPaidLlp);
+async function verifySingle(rawIdentifier, env) {
+  const identifier = String(rawIdentifier || '').trim().toUpperCase();
+  const isCin = CIN_REGEX.test(identifier);
+  const isLlpin = LLPIN_REGEX.test(identifier);
 
-  // Always return a cached result for free if we already verified it
-  const cached = await readCachedResult(cacheNs, identifier);
-  if (cached) return { ...cached, cached: true };
-
-  // With a live (billed) key, only call FileSure for LLPINs when explicitly requested
-  if (kind === 'LLP' && !isTestKey && !allowPaidLlp) {
+  if (!isCin && !isLlpin) {
     return {
       identifier,
-      registryStatus: 'paid_required',
+      registryStatus: 'skipped',
       exists: null,
-      source: 'FileSure API',
-      canVerifyLive: true,
-      message: 'Live LLPIN check is on-demand to avoid unnecessary API charges.',
+      message: 'Skipped registry lookup because the identifier format is invalid.',
     };
   }
 
-  const url = new URL(`${baseUrl}/v1/companies/${encodeURIComponent(identifier)}`);
-  url.searchParams.set('idType', idType);
-
-  let resp;
-  try {
-    resp = await fetchWithRetry(url.toString(), {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        'x-api-key': env.FILESURE_API_KEY,
-      },
-    });
-  } catch (err) {
-    return {
-      identifier,
-      registryStatus: 'error',
-      exists: null,
-      source: 'FileSure API',
-      message: err && err.message ? err.message : 'Network error calling FileSure API.',
-    };
-  }
-
-  const body = await resp.json().catch(() => null);
-
-  if (resp.ok && body) {
-    const hit = {
-      identifier,
-      registryStatus: 'verified',
-      exists: true,
-      source: 'FileSure API',
-      record: normalizeFileSureRecord(body, identifier),
-    };
-    await writeCachedResult(cacheNs, identifier, hit, VERIFIED_CACHE_TTL_SEC);
-    return hit;
-  }
-
-  const apiError =
-    (body && (body.error?.message || body.message || (typeof body.error === 'string' ? body.error : null))) || null;
-
-  if (resp.status === 404) {
-    const miss = {
-      identifier,
-      registryStatus: 'not_found',
-      exists: false,
-      source: 'FileSure API',
-      message: apiError || 'Not found in the MCA registry via FileSure.',
-    };
-    // Don't cache 404s for sandbox test keys since test keys only cover sample IDs
-    if (!env.FILESURE_API_KEY.startsWith('fsk_test_')) {
-      await writeCachedResult(cacheNs, identifier, miss, NOT_FOUND_CACHE_TTL_SEC);
-    }
-    return miss;
-  }
-
-  if (resp.status === 401 || resp.status === 403) {
-    // If a FileSure sandbox test key (fsk_test_*) hits SANDBOX_ONLY for a real CIN,
-    // gracefully fall back to data.gov.in when DATA_GOV_API_KEY is available.
-    if (resp.status === 403 && isTestKey) {
-      if (kind === 'Company' && env.DATA_GOV_API_KEY) {
-        return verifyWithDataGov(identifier, kind, env);
-      }
-      if (kind === 'LLP') {
-        return {
-          identifier,
-          registryStatus: 'sandbox_only',
-          exists: null,
-          source: 'FileSure API',
-          canVerifyLive: true,
-          message: allowPaidLlp
-            ? 'Still on a sandbox test key (fsk_test_...). Add a live FileSure key (fsk_live_...) in Cloudflare to verify this LLPIN.'
-            : 'Outside FileSure sandbox (requires a live key to verify).',
-        };
-      }
-    }
-    return {
-      identifier,
-      registryStatus: 'error',
-      exists: null,
-      source: 'FileSure API',
-      message: apiError || `FileSure API authorization error (HTTP ${resp.status}). Check your FILESURE_API_KEY.`,
-    };
-  }
-
-  if (resp.status === 402) {
-    return {
-      identifier,
-      registryStatus: 'error',
-      exists: null,
-      source: 'FileSure API',
-      message: apiError || 'FileSure API credits exhausted — please top up your wallet.',
-    };
-  }
-
-  return {
-    identifier,
-    registryStatus: 'error',
-    exists: null,
-    source: 'FileSure API',
-    message: apiError || `FileSure API returned HTTP ${resp.status}.`,
-  };
-}
-
-function getDataGovResourceIds(identifier, kind, env) {
-  if (kind === 'LLP') {
-    const llpId = (env.DATA_GOV_LLP_RESOURCE_ID || '').trim();
-    return llpId ? [llpId] : [];
-  }
-
-  const stateCode = identifier.slice(6, 8);
-  const stateMap = parseStateMap(env);
-  const ids = [];
-
-  if (stateMap[stateCode]) ids.push(String(stateMap[stateCode]).trim());
-  if (env.DATA_GOV_RESOURCE_ID) {
-    for (const id of String(env.DATA_GOV_RESOURCE_ID).split(',').map((s) => s.trim()).filter(Boolean)) {
-      if (!ids.includes(id)) ids.push(id);
-    }
-  }
-  return ids;
-}
-
-async function verifyWithDataGov(identifier, kind, env) {
-  if (!env.DATA_GOV_API_KEY) {
-    return {
-      identifier,
-      registryStatus: 'unsupported',
-      exists: null,
-      message: 'No registry API key configured on this server.',
-    };
-  }
-
-  const resourceIds = getDataGovResourceIds(identifier, kind, env);
+  const kind = isLlpin ? 'LLP' : 'Company';
+  const resourceIds = getResourceIds(identifier, kind, env);
   if (resourceIds.length === 0) {
     return {
       identifier,
-      registryStatus: 'unsupported',
-      exists: null,
-      message:
-        kind === 'LLP'
-          ? 'The public data.gov.in Company Master Data API only covers companies (CINs), not LLPs.'
-          : 'No data.gov.in resource ID is configured for this CIN / state code.',
+      registryStatus: 'not_found',
+      exists: false,
+      source: 'data.gov.in',
+      message: 'Not in snapshot on data.gov.in.',
     };
   }
 
@@ -367,10 +222,11 @@ async function verifyWithDataGov(identifier, kind, env) {
   const cached = await readCachedResult(cacheNs, identifier);
   if (cached) return { ...cached, cached: true };
 
+  // For LLPINs without a dedicated LLP dataset, check CIN field too inside the company snapshot
   const fieldCandidates = env.DATA_GOV_CIN_FIELD
     ? [env.DATA_GOV_CIN_FIELD.trim()]
     : kind === 'LLP'
-      ? ['llpin', 'LLPIN']
+      ? ['llpin', 'CIN']
       : ['CIN', 'cin'];
 
   let lastError = null;
@@ -397,7 +253,7 @@ async function verifyWithDataGov(identifier, kind, env) {
 
         const data = await resp.json().catch(() => null);
         if (!data || !Array.isArray(data.records)) {
-          lastError = `data.gov.in returned an unexpected response.`;
+          lastError = 'data.gov.in returned an unexpected response.';
           continue;
         }
 
@@ -416,11 +272,13 @@ async function verifyWithDataGov(identifier, kind, env) {
             exists: true,
             source: 'data.gov.in',
             snapshotDate,
-            record: normalizeDataGovRecord(exactMatch, identifier),
+            record: normalizeRecord(exactMatch, identifier),
           };
           await writeCachedResult(cacheNs, identifier, hit, VERIFIED_CACHE_TTL_SEC);
           return hit;
         }
+
+        // First valid field returned 0 matches; no need to double-query
         break;
       } catch (err) {
         lastError = err && err.message ? err.message : 'Network error querying data.gov.in';
@@ -444,47 +302,10 @@ async function verifyWithDataGov(identifier, kind, env) {
     exists: false,
     source: 'data.gov.in',
     snapshotDate,
-    message:
-      'Not found in the authorized data.gov.in MCA snapshot (may not exist, or may be newer than the latest snapshot).',
+    message: 'Not in snapshot on data.gov.in.',
   };
   await writeCachedResult(cacheNs, identifier, miss, NOT_FOUND_CACHE_TTL_SEC);
   return miss;
-}
-
-function chooseProvider(kind, env) {
-  const hasFileSure = Boolean(env.FILESURE_API_KEY);
-  const cinMode = String(env.CIN_PROVIDER || 'auto').trim().toLowerCase();
-
-  if (kind === 'LLP') {
-    if (hasFileSure) return 'filesure';
-    return 'data.gov.in';
-  }
-
-  if (cinMode === 'filesure' && hasFileSure) return 'filesure';
-  if (cinMode === 'data.gov.in' && env.DATA_GOV_API_KEY) return 'data.gov.in';
-  return hasFileSure ? 'filesure' : 'data.gov.in';
-}
-
-async function verifySingle(rawIdentifier, env, options = {}) {
-  const identifier = String(rawIdentifier || '').trim().toUpperCase();
-  const isCin = CIN_REGEX.test(identifier);
-  const isLlpin = LLPIN_REGEX.test(identifier);
-
-  if (!isCin && !isLlpin) {
-    return {
-      identifier,
-      registryStatus: 'skipped',
-      exists: null,
-      message: 'Skipped registry lookup because the identifier format is invalid.',
-    };
-  }
-
-  const kind = isLlpin ? 'LLP' : 'Company';
-  const provider = chooseProvider(kind, env);
-  if (provider === 'filesure') {
-    return verifyWithFileSure(identifier, kind, env, options);
-  }
-  return verifyWithDataGov(identifier, kind, env);
 }
 
 async function runWithConcurrency(items, limit, workerFn) {
@@ -522,15 +343,8 @@ export default {
       return jsonResponse(
         {
           ok: true,
-          cinProvider: chooseProvider('Company', env),
-          llpProvider: chooseProvider('LLP', env),
-          hasFileSureKey: Boolean(env.FILESURE_API_KEY),
-          fileSureMode: env.FILESURE_API_KEY
-            ? env.FILESURE_API_KEY.startsWith('fsk_test_')
-              ? 'sandbox'
-              : 'live'
-            : null,
-          hasDataGovKey: Boolean(env.DATA_GOV_API_KEY),
+          source: 'data.gov.in',
+          hasApiKey: Boolean(env.DATA_GOV_API_KEY),
           hasDefaultResource: Boolean(env.DATA_GOV_RESOURCE_ID),
           configuredStates: Object.keys(stateMap),
           hasLlpResource: Boolean(env.DATA_GOV_LLP_RESOURCE_ID),
@@ -540,12 +354,9 @@ export default {
       );
     }
 
-    if (!env.FILESURE_API_KEY && !env.DATA_GOV_API_KEY) {
+    if (!env.DATA_GOV_API_KEY) {
       return jsonResponse(
-        {
-          error:
-            'Server missing API key secret. Run: wrangler.cmd secret put FILESURE_API_KEY',
-        },
+        { error: 'Server missing DATA_GOV_API_KEY secret. Run: wrangler.cmd secret put DATA_GOV_API_KEY' },
         500,
         corsHeaders
       );
@@ -556,8 +367,7 @@ export default {
       if (!id.trim()) {
         return jsonResponse({ error: 'Missing required query parameter: cin or llpin' }, 400, corsHeaders);
       }
-      const allowPaidLlp = url.searchParams.get('allowPaid') === 'true' || url.searchParams.get('allowPaid') === '1';
-      const result = await verifySingle(id, env, { allowPaidLlp });
+      const result = await verifySingle(id, env);
       return jsonResponse(result, 200, corsHeaders);
     }
 
@@ -574,20 +384,16 @@ export default {
         return jsonResponse({ error: 'Provide a non-empty "identifiers" array.' }, 400, corsHeaders);
       }
 
-      const allowPaidLlp = Boolean(payload && payload.allowPaidLlp);
       const unique = Array.from(
         new Set(rawList.map((x) => String(x || '').trim().toUpperCase()).filter(Boolean))
       ).slice(0, MAX_BATCH);
 
-      const results = await runWithConcurrency(unique, CONCURRENCY, (id) =>
-        verifySingle(id, env, { allowPaidLlp })
-      );
+      const results = await runWithConcurrency(unique, CONCURRENCY, (id) => verifySingle(id, env));
       return jsonResponse(
         {
+          source: 'data.gov.in',
           checked: results.length,
           truncated: rawList.length > MAX_BATCH,
-          cinProvider: chooseProvider('Company', env),
-          llpProvider: chooseProvider('LLP', env),
           results,
         },
         200,
