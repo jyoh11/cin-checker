@@ -39,6 +39,7 @@
   const showingCount = document.getElementById('showingCount');
   const footerModeNote = document.getElementById('footerModeNote');
   const searchInput = document.getElementById('searchInput');
+  const retryFailedBtn = document.getElementById('retryFailedBtn');
   const copyTsvBtn = document.getElementById('copyTsvBtn');
   const downloadCsvBtn = document.getElementById('downloadCsvBtn');
   const toastEl = document.getElementById('toast');
@@ -160,6 +161,8 @@
     kpiInvalid.textContent = String(invalid);
     kpiVerified.textContent = hasAnyRegistryResult ? String(verified) : '—';
     kpiNotFound.textContent = hasAnyRegistryResult ? String(notFound) : '—';
+    const failedCount = currentResults.filter((r) => r.registryStatus === 'error').length;
+    retryFailedBtn.hidden = failedCount === 0 || !getProxyUrl();
     kpiSplit.textContent = `${companies} / ${llps}`;
   }
 
@@ -569,14 +572,14 @@
     reader.readAsText(file);
   }
 
-  async function verifyCurrentBatchAgainstRegistry() {
+  async function verifyCurrentBatchAgainstRegistry(onlyErrors = false) {
     const proxyUrl = getProxyUrl();
     if (!proxyUrl || isVerifying) return;
 
     const candidates = Array.from(
       new Set(
         currentResults
-          .filter((r) => r.status === 'Valid')
+          .filter((r) => r.status === 'Valid' && (!onlyErrors || r.registryStatus === 'error'))
           .map((r) => r.normalized)
       )
     );
@@ -585,9 +588,10 @@
 
     const CHUNK_SIZE = 40;
     isVerifying = true;
+    retryFailedBtn.disabled = true;
 
     for (const row of currentResults) {
-      if (row.status === 'Valid') {
+      if (candidates.includes(row.normalized)) {
         row.registryStatus = 'checking';
       }
     }
@@ -667,6 +671,7 @@
       }
     } finally {
       isVerifying = false;
+      retryFailedBtn.disabled = false;
       updateKpis();
       renderTable();
     }
@@ -789,6 +794,8 @@
     expandedIndex = expandedIndex === idx ? null : idx;
     renderTable();
   });
+
+  retryFailedBtn.addEventListener('click', () => verifyCurrentBatchAgainstRegistry(true));
 
   copyTsvBtn.addEventListener('click', async () => {
     const rows = getFilteredResults().map((x) => x.row);
