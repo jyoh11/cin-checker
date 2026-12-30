@@ -176,9 +176,19 @@ async function queryDataGovResource(resourceId, filterField, identifier, apiKey)
 
   let lastStatus = 0;
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
-    const resp = await fetch(url.toString(), {
-      headers: { Accept: 'application/json' },
-    });
+    let resp;
+    try {
+      resp = await fetch(url.toString(), {
+        headers: { Accept: 'application/json' },
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
+      });
+    } catch (err) {
+      if (attempt < RETRY_DELAYS_MS.length) {
+        await sleep(RETRY_DELAYS_MS[attempt]);
+        continue;
+      }
+      throw err;
+    }
     lastStatus = resp.status;
 
     if (resp.ok) {
