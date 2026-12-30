@@ -196,13 +196,28 @@ async function fetchWithRetry(url, init) {
   return lastResp;
 }
 
-async function verifyWithFileSure(identifier, kind, env) {
+async function verifyWithFileSure(identifier, kind, env, options = {}) {
   const baseUrl = String(env.FILESURE_BASE_URL || 'https://api.filesure.in').trim().replace(/\/+$/, '');
   const idType = kind === 'LLP' ? 'llpin' : 'cin';
-  const cacheNs = `filesure-${env.FILESURE_API_KEY.startsWith('fsk_test_') ? 'test' : 'live'}`;
+  const isTestKey = env.FILESURE_API_KEY.startsWith('fsk_test_');
+  const cacheNs = `filesure-${isTestKey ? 'test' : 'live'}`;
+  const allowPaidLlp = Boolean(options.allowPaidLlp);
 
+  // Always return a cached result for free if we already verified it
   const cached = await readCachedResult(cacheNs, identifier);
   if (cached) return { ...cached, cached: true };
+
+  // With a live (billed) key, only call FileSure for LLPINs when explicitly requested
+  if (kind === 'LLP' && !isTestKey && !allowPaidLlp) {
+    return {
+      identifier,
+      registryStatus: 'paid_required',
+      exists: null,
+      source: 'FileSure API',
+      canVerifyLive: true,
+      message: 'Live LLPIN check is on-demand to avoid unnecessary API charges.',
+    };
+  }
 
   const url = new URL(`${baseUrl}/v1/companies/${encodeURIComponent(identifier)}`);
   url.searchParams.set('idType', idType);
@@ -261,13 +276,22 @@ async function verifyWithFileSure(identifier, kind, env) {
   if (resp.status === 401 || resp.status === 403) {
     // If a FileSure sandbox test key (fsk_test_*) hits SANDBOX_ONLY for a real CIN,
     // gracefully fall back to data.gov.in when DATA_GOV_API_KEY is available.
-    if (
-      resp.status === 403 &&
-      kind === 'Company' &&
-      env.FILESURE_API_KEY.startsWith('fsk_test_') &&
-      env.DATA_GOV_API_KEY
-    ) {
-      return verifyWithDataGov(identifier, kind, env);
+    if (resp.status === 403 && isTestKey) {
+      if (kind === 'Company' && env.DATA_GOV_API_KEY) {
+        return verifyWithDataGov(identifier, kind, env);
+      }
+      if (kind === 'LLP') {
+        return {
+          identifier,
+          registryStatus: 'sandbox_only',
+          exists: null,
+          source: 'FileSure API',
+          canVerifyLive: true,
+          message: allowPaidLlp
+            ? 'Still on a sandbox test key (fsk_test_...). Add a live FileSure key (fsk_live_...) in Cloudflare to verify this LLPIN.'
+            : 'Outside FileSure sandbox (requires a live key to verify).',
+        };
+      }
     }
     return {
       identifier,
@@ -441,7 +465,7 @@ function chooseProvider(kind, env) {
   return hasFileSure ? 'filesure' : 'data.gov.in';
 }
 
-async function verifySingle(rawIdentifier, env) {
+async function verifySingle(rawIdentifier, env, options = {}) {
   const identifier = String(rawIdentifier || '').trim().toUpperCase();
   const isCin = CIN_REGEX.test(identifier);
   const isLlpin = LLPIN_REGEX.test(identifier);
@@ -458,7 +482,7 @@ async function verifySingle(rawIdentifier, env) {
   const kind = isLlpin ? 'LLP' : 'Company';
   const provider = chooseProvider(kind, env);
   if (provider === 'filesure') {
-    return verifyWithFileSure(identifier, kind, env);
+    return verifyWithFileSure(identifier, kind, env, options);
   }
   return verifyWithDataGov(identifier, kind, env);
 }
@@ -532,7 +556,8 @@ export default {
       if (!id.trim()) {
         return jsonResponse({ error: 'Missing required query parameter: cin or llpin' }, 400, corsHeaders);
       }
-      const result = await verifySingle(id, env);
+      const allowPaidLlp = url.searchParams.get('allowPaid') === 'true' || url.searchParams.get('allowPaid') === '1';
+      const result = await verifySingle(id, env, { allowPaidLlp });
       return jsonResponse(result, 200, corsHeaders);
     }
 
@@ -549,11 +574,14 @@ export default {
         return jsonResponse({ error: 'Provide a non-empty "identifiers" array.' }, 400, corsHeaders);
       }
 
+      const allowPaidLlp = Boolean(payload && payload.allowPaidLlp);
       const unique = Array.from(
         new Set(rawList.map((x) => String(x || '').trim().toUpperCase()).filter(Boolean))
       ).slice(0, MAX_BATCH);
 
-      const results = await runWithConcurrency(unique, CONCURRENCY, (id) => verifySingle(id, env));
+      const results = await runWithConcurrency(unique, CONCURRENCY, (id) =>
+        verifySingle(id, env, { allowPaidLlp })
+      );
       return jsonResponse(
         {
           checked: results.length,
