@@ -6,21 +6,14 @@ compatibility_date = "2025-01-01"
 # Restrict CORS to your GitHub Pages origin in production (use "*" for local testing)
 ALLOWED_ORIGIN = "https://jyoh11.github.io"
 
-# Provider mode for CINs:
-#   "auto"        -> Uses FileSure API when FILESURE_API_KEY is set, else data.gov.in
-#   "filesure"    -> Always use FileSure API for CINs
-#   "data.gov.in" -> Use data.gov.in for CINs and FileSure API for LLPINs
-CIN_PROVIDER = "auto"
-
-# Optional FileSure API base URL override
-FILESURE_BASE_URL = "https://api.filesure.in"
-
-# Fallback / optional data.gov.in nationwide MCA Company Master Data resource UUID
+# Official data.gov.in nationwide MCA Company Master Data resource UUID
+# (https://www.data.gov.in/catalog/company-master-data)
 DATA_GOV_RESOURCE_ID = "4dbe5667-7b6b-41d7-82af-211562424d9a"
 DATA_GOV_STATE_MAP = "{}"
+
+# Optional: add a separate data.gov.in LLP Master Data resource UUID if published
 DATA_GOV_LLP_RESOURCE_ID = ""
 
-# IMPORTANT: Never put API keys in this file!
-# Store them securely using Cloudflare secrets:
-#   wrangler.cmd secret put FILESURE_API_KEY
-#   wrangler.cmd secret put DATA_GOV_API_KEY   (optional fallback)
+# IMPORTANT: Never put your API key in this file!
+# Store it securely using:
+#   wrangler.cmd secret put DATA_GOV_API_KEY
