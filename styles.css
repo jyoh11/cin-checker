@@ -235,6 +235,14 @@ code {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 18px 20px;
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+.input-callout.is-dragover {
+  background: var(--purple-soft);
+  border-color: var(--purple);
+  border-style: dashed;
+  box-shadow: 0 0 0 3px rgba(160, 76, 166, 0.12);
 }
 
 .input-callout-head {
