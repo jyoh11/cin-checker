@@ -5,25 +5,32 @@
  * GitHub Pages site, and checks whether a format-valid CIN (or LLPIN) actually
  * exists in the authorized data.gov.in registry snapshot.
  *
+ * Includes:
+ *   - Edge caching (24h for verified hits, 1h for not-found; never caches errors)
+ *   - Automatic retries with backoff on transient HTTP 429/500/502/503/504
+ *   - Gentle concurrency (2 at a time) so api.data.gov.in doesn't overload
+ *
  * Environment Variables / Secrets (configure in wrangler.toml or Cloudflare Dashboard):
  *   - DATA_GOV_API_KEY       (SECRET) Your API key from https://data.gov.in/user/me
- *   - DATA_GOV_RESOURCE_ID   (VAR)    Optional default MCA Company Master Data resource UUID
+ *   - DATA_GOV_RESOURCE_ID   (VAR)    Default MCA Company Master Data resource UUID
  *   - DATA_GOV_STATE_MAP     (VAR)    Optional JSON map of 2-letter state code -> resource UUID
- *                                     e.g. {"KA":"uuid-1","MH":"uuid-2","DL":"uuid-3"}
  *   - DATA_GOV_LLP_RESOURCE_ID (VAR)  Optional data.gov.in LLP Master Data resource UUID
- *   - DATA_GOV_CIN_FIELD     (VAR)    Optional filter field name override (defaults to auto-trying CIN, cin)
- *   - ALLOWED_ORIGIN         (VAR)    Optional CORS origin (e.g. "https://jyoh11.github.io"). Defaults to "*".
- *
- * Endpoints:
- *   GET  /health
- *   GET  /verify?cin=L32102KA1945PLC020800
- *   POST /verify-batch   { "identifiers": ["L32102KA1945PLC020800", "L32102KA1955PLC020800"] }
+ *   - DATA_GOV_CIN_FIELD     (VAR)    Optional filter field name override
+ *   - ALLOWED_ORIGIN         (VAR)    Optional CORS origin (e.g. "https://jyoh11.github.io").
  */
 
 const CIN_REGEX = /^[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}$/;
 const LLPIN_REGEX = /^[A-Z]{3}-\d{4}$/;
 const MAX_BATCH = 40;
-const CONCURRENCY = 5;
+const CONCURRENCY = 2;
+const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
+const RETRY_DELAYS_MS = [450, 1100];
+const VERIFIED_CACHE_TTL_SEC = 86400; // 24 hours
+const NOT_FOUND_CACHE_TTL_SEC = 3600; // 1 hour
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function getCorsHeaders(request, env) {
   const configured = (env.ALLOWED_ORIGIN || '*').trim();
@@ -130,6 +137,36 @@ function getResourceIdsForIdentifier(identifier, env) {
   return { kind: 'Company', resourceIds: ids };
 }
 
+function getCacheKey(identifier, resourceIds) {
+  return new Request(`https://cache.cin-checker.local/v1/${encodeURIComponent(resourceIds.join(','))}/${encodeURIComponent(identifier)}`);
+}
+
+async function readCachedResult(identifier, resourceIds) {
+  try {
+    if (typeof caches === 'undefined' || !caches.default) return null;
+    const hit = await caches.default.match(getCacheKey(identifier, resourceIds));
+    if (!hit) return null;
+    return await hit.json();
+  } catch {
+    return null;
+  }
+}
+
+async function writeCachedResult(identifier, resourceIds, result, ttlSeconds) {
+  try {
+    if (typeof caches === 'undefined' || !caches.default) return;
+    const resp = new Response(JSON.stringify(result), {
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': `public, max-age=${ttlSeconds}`,
+      },
+    });
+    await caches.default.put(getCacheKey(identifier, resourceIds), resp);
+  } catch {
+    // Ignore cache write errors
+  }
+}
+
 async function queryDataGovResource(resourceId, filterField, identifier, apiKey) {
   const url = new URL(`https://api.data.gov.in/resource/${encodeURIComponent(resourceId)}`);
   url.searchParams.set('api-key', apiKey);
@@ -137,24 +174,39 @@ async function queryDataGovResource(resourceId, filterField, identifier, apiKey)
   url.searchParams.set('limit', '5');
   url.searchParams.set(`filters[${filterField}]`, identifier);
 
-  const resp = await fetch(url.toString(), {
-    headers: { Accept: 'application/json' },
-  });
+  let lastStatus = 0;
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+    const resp = await fetch(url.toString(), {
+      headers: { Accept: 'application/json' },
+    });
+    lastStatus = resp.status;
 
-  if (!resp.ok) {
+    if (resp.ok) {
+      const data = await resp.json();
+      if (!data || !Array.isArray(data.records)) {
+        return {
+          ok: false,
+          status: resp.status,
+          records: [],
+          apiMessage: data && data.message ? data.message : null,
+        };
+      }
+      return {
+        ok: true,
+        records: data.records,
+        updatedDate: data.updated_date || data.updated || null,
+      };
+    }
+
+    if (RETRYABLE_STATUSES.has(resp.status) && attempt < RETRY_DELAYS_MS.length) {
+      await sleep(RETRY_DELAYS_MS[attempt]);
+      continue;
+    }
+
     return { ok: false, status: resp.status, records: [] };
   }
 
-  const data = await resp.json();
-  if (!data || !Array.isArray(data.records)) {
-    return { ok: false, status: resp.status, records: [], apiMessage: data && data.message ? data.message : null };
-  }
-
-  return {
-    ok: true,
-    records: data.records,
-    updatedDate: data.updated_date || data.updated || null,
-  };
+  return { ok: false, status: lastStatus, records: [] };
 }
 
 async function verifySingle(rawIdentifier, env) {
@@ -177,9 +229,14 @@ async function verifySingle(rawIdentifier, env) {
       exists: null,
       message:
         kind === 'LLP'
-          ? 'No DATA_GOV_LLP_RESOURCE_ID is configured on the proxy for LLPIN lookups.'
+          ? 'LLP Master Data lookup is not configured on this server yet.'
           : 'No data.gov.in resource ID is configured for this CIN / state code.',
     };
+  }
+
+  const cached = await readCachedResult(identifier, resourceIds);
+  if (cached) {
+    return { ...cached, cached: true };
   }
 
   const fieldCandidates = env.DATA_GOV_CIN_FIELD
@@ -197,9 +254,13 @@ async function verifySingle(rawIdentifier, env) {
       try {
         const res = await queryDataGovResource(resourceId, field, identifier, env.DATA_GOV_API_KEY);
         if (!res.ok) {
-          lastError = `data.gov.in returned HTTP ${res.status}${res.apiMessage ? ` (${res.apiMessage})` : ''}`;
+          lastError =
+            res.status >= 500 || res.status === 429
+              ? `data.gov.in is temporarily unavailable (HTTP ${res.status}) — please retry in a moment.`
+              : `data.gov.in returned HTTP ${res.status}${res.apiMessage ? ` (${res.apiMessage})` : ''}`;
           continue;
         }
+
         checkedAtLeastOne = true;
         if (res.updatedDate) snapshotDate = res.updatedDate;
 
@@ -209,7 +270,7 @@ async function verifySingle(rawIdentifier, env) {
         });
 
         if (exactMatch) {
-          return {
+          const hit = {
             identifier,
             registryStatus: 'verified',
             exists: true,
@@ -217,7 +278,12 @@ async function verifySingle(rawIdentifier, env) {
             snapshotDate,
             record: normalizeRecord(exactMatch, identifier),
           };
+          await writeCachedResult(identifier, resourceIds, hit, VERIFIED_CACHE_TTL_SEC);
+          return hit;
         }
+
+        // First field candidate returned a valid response with 0 matches; skip duplicate lowercase/uppercase query.
+        break;
       } catch (err) {
         lastError = err && err.message ? err.message : 'Network error querying data.gov.in';
       }
@@ -233,15 +299,17 @@ async function verifySingle(rawIdentifier, env) {
     };
   }
 
-  return {
+  const miss = {
     identifier,
     registryStatus: 'not_found',
     exists: false,
     source: 'data.gov.in',
     snapshotDate,
     message:
-      'Not found in the configured data.gov.in MCA snapshot (may not exist, or may be newer than the latest snapshot).',
+      'Not found in the authorized data.gov.in MCA snapshot (may not exist, or may be newer than the latest snapshot).',
   };
+  await writeCachedResult(identifier, resourceIds, miss, NOT_FOUND_CACHE_TTL_SEC);
+  return miss;
 }
 
 async function runWithConcurrency(items, limit, workerFn) {
