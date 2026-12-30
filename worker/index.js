@@ -213,7 +213,7 @@ async function verifyWithFileSure(identifier, kind, env) {
       method: 'GET',
       headers: {
         Accept: 'application/json',
-        Authorization: `Bearer ${env.FILESURE_API_KEY}`,
+        'x-api-key': env.FILESURE_API_KEY,
       },
     });
   } catch (err) {
@@ -259,6 +259,16 @@ async function verifyWithFileSure(identifier, kind, env) {
   }
 
   if (resp.status === 401 || resp.status === 403) {
+    // If a FileSure sandbox test key (fsk_test_*) hits SANDBOX_ONLY for a real CIN,
+    // gracefully fall back to data.gov.in when DATA_GOV_API_KEY is available.
+    if (
+      resp.status === 403 &&
+      kind === 'Company' &&
+      env.FILESURE_API_KEY.startsWith('fsk_test_') &&
+      env.DATA_GOV_API_KEY
+    ) {
+      return verifyWithDataGov(identifier, kind, env);
+    }
     return {
       identifier,
       registryStatus: 'error',
