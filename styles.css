@@ -733,6 +733,12 @@ code {
   border: 1px solid var(--cream-border);
 }
 
+.badge-neutral {
+  color: var(--text-body);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+}
+
 .col-registry {
   min-width: 190px;
 }
