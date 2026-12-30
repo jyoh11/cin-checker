@@ -222,9 +222,16 @@
       );
     }
     if (row.registryStatus === 'unsupported') {
+      if (row.entityKind === 'LLP') {
+        return (
+          '<span class="badge badge-neutral">Manual check</span>' +
+          '<span class="reg-meta">No public data.gov.in API for LLPs</span>' +
+          `<a class="mca-link" href="${escapeHtml(DEFAULT_MCA_PORTAL)}" target="_blank" rel="noopener noreferrer">Verify on MCA ↗</a>`
+        );
+      }
       return (
-        '<span class="badge badge-warn">Not configured</span>' +
-        `<span class="reg-meta">${escapeHtml(row.registryMessage || 'No dataset configured')}</span>`
+        '<span class="badge badge-neutral">Manual check</span>' +
+        `<a class="mca-link" href="${escapeHtml(DEFAULT_MCA_PORTAL)}" target="_blank" rel="noopener noreferrer">Verify on MCA ↗</a>`
       );
     }
     if (row.registryStatus === 'error') {
@@ -298,7 +305,18 @@
         DEFAULT_MCA_PORTAL
       )}" target="_blank" rel="noopener noreferrer">MCA Master Data portal ↗</a>.</div>`;
     }
-    if (row.registryStatus === 'error' || row.registryStatus === 'unsupported') {
+    if (row.registryStatus === 'unsupported') {
+      const msg =
+        row.entityKind === 'LLP'
+          ? 'The public data.gov.in Company Master Data API only covers companies (CINs), not LLPs.'
+          : (row.registryMessage || 'Automated lookup is unavailable for this identifier.');
+      return `<div class="detail-registry-card"><strong>Manual verification required.</strong> ${escapeHtml(
+        msg
+      )} Check this ID live on the official <a class="mca-link" href="${escapeHtml(
+        DEFAULT_MCA_PORTAL
+      )}" target="_blank" rel="noopener noreferrer">MCA Master Data portal ↗</a>.</div>`;
+    }
+    if (row.registryStatus === 'error') {
       return `<div class="detail-registry-card"><strong>Registry lookup note:</strong> ${escapeHtml(
         row.registryMessage || 'Unavailable'
       )}</div>`;
