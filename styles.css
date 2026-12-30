@@ -739,6 +739,34 @@ code {
   border: 1px solid var(--border);
 }
 
+.btn-llp-verify {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 5px;
+  padding: 4px 9px;
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: var(--purple);
+  background: var(--purple-soft);
+  border: 1px solid var(--purple-border);
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.btn-llp-verify:hover:not(:disabled) {
+  background: var(--purple);
+  border-color: var(--purple);
+  color: #ffffff;
+}
+
+.btn-llp-verify:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .col-registry {
   min-width: 190px;
 }
