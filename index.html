@@ -92,8 +92,8 @@
           <input
             type="file"
             id="csvFileInput"
+            class="file-input-sr"
             accept=".csv,text/csv,.txt"
-            hidden
             aria-label="Upload CSV file of CINs and LLPINs"
           />
 
@@ -103,7 +103,7 @@
                 Check identifiers
                 <kbd>Ctrl+↵</kbd>
               </button>
-              <button type="button" id="uploadCsvBtn" class="btn-outline-sm">Upload CSV</button>
+              <label for="csvFileInput" id="uploadCsvBtn" class="btn-outline-sm btn-file-label">Upload CSV</label>
               <button type="button" id="sampleBtn" class="btn-outline-sm">Load sample data</button>
               <button type="button" id="clearBtn" class="btn-ghost-sm">Clear</button>
             </div>
