@@ -143,6 +143,9 @@
 
     // Exact missing-hyphen case: e.g. AAA1234
     if (/^[A-Z]{3}\d{4}$/.test(val)) {
+      result.state = 'N/A';
+      result.companyType = 'N/A';
+      result.companyTypeShort = 'N/A';
       result.reasons.push(
         `Missing hyphen in LLPIN: got "${val}", expected "${val.slice(0, 3)}-${val.slice(3)}" (3 letters, hyphen, 4 digits).`
       );
