@@ -24,7 +24,10 @@
     'L17110MH1973PLC01978',
   ].join('\n');
 
+  const inputDropZone = document.getElementById('inputDropZone');
   const inputText = document.getElementById('inputText');
+  const csvFileInput = document.getElementById('csvFileInput');
+  const uploadCsvBtn = document.getElementById('uploadCsvBtn');
   const lineCount = document.getElementById('lineCount');
   const checkBtn = document.getElementById('checkBtn');
   const sampleBtn = document.getElementById('sampleBtn');
@@ -426,6 +429,146 @@
     resultsBody.innerHTML = htmlParts.join('');
   }
 
+  function parseCsvRows(text) {
+    const clean = String(text || '').replace(/^\uFEFF/, '');
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < clean.length; i++) {
+      const ch = clean[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (clean[i + 1] === '"') {
+            cell += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          cell += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        row.push(cell.trim());
+        cell = '';
+      } else if (ch === '\r') {
+        if (clean[i + 1] === '\n') i++;
+        row.push(cell.trim());
+        if (row.some((c) => c !== '')) rows.push(row);
+        row = [];
+        cell = '';
+      } else if (ch === '\n') {
+        row.push(cell.trim());
+        if (row.some((c) => c !== '')) rows.push(row);
+        row = [];
+        cell = '';
+      } else {
+        cell += ch;
+      }
+    }
+
+    if (cell !== '' || row.length > 0) {
+      row.push(cell.trim());
+      if (row.some((c) => c !== '')) rows.push(row);
+    }
+    return rows;
+  }
+
+  function looksLikeIdentifier(val) {
+    const s = String(val || '').trim().toUpperCase();
+    return /^[LU]\d{5}[A-Z]{2}\d{4}[A-Z]{3}\d{6}$/.test(s) || /^[A-Z]{3}-\d{4}$/.test(s);
+  }
+
+  function extractIdentifiersFromCsv(text) {
+    const rows = parseCsvRows(text);
+    if (rows.length === 0) return { ids: [], columnLabel: null };
+
+    const headerRow = rows[0];
+    const headerPattern = /(^|[^a-z])(cin|llpin|identifier|corporate\s*id|llp\s*id)([^a-z]|$)/i;
+    let colIdx = headerRow.findIndex((h) => headerPattern.test(h));
+    let startRow = 0;
+    let columnLabel = null;
+
+    if (colIdx !== -1) {
+      columnLabel = headerRow[colIdx];
+      startRow = 1;
+    } else {
+      // Check if row 0 is a single-column generic header or data
+      const maxCols = Math.max(...rows.slice(0, 25).map((r) => r.length));
+      let bestCol = 0;
+      let bestScore = -1;
+      for (let c = 0; c < maxCols; c++) {
+        let score = 0;
+        for (let r = 0; r < Math.min(rows.length, 25); r++) {
+          if (looksLikeIdentifier(rows[r][c])) score++;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestCol = c;
+        }
+      }
+      colIdx = bestCol;
+      const firstCell = (headerRow[colIdx] || '').trim();
+      const firstLooksLikeHeader =
+        firstCell !== '' &&
+        !looksLikeIdentifier(firstCell) &&
+        /^[a-zA-Z\s/_-]+$/.test(firstCell) &&
+        rows.length > 1;
+      if (firstLooksLikeHeader) {
+        columnLabel = firstCell;
+        startRow = 1;
+      }
+    }
+
+    const ids = [];
+    for (let r = startRow; r < rows.length; r++) {
+      const val = (rows[r][colIdx] || '').trim();
+      if (val) ids.push(val);
+    }
+    return { ids, columnLabel };
+  }
+
+  function handleUploadedFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = String(reader.result || '');
+      const isPlainTxt = /\.txt$/i.test(file.name) && !content.includes(',');
+      let ids = [];
+      let columnLabel = null;
+
+      if (isPlainTxt) {
+        ids = content
+          .replace(/^\uFEFF/, '')
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+      } else {
+        const parsed = extractIdentifiersFromCsv(content);
+        ids = parsed.ids;
+        columnLabel = parsed.columnLabel;
+      }
+
+      if (ids.length === 0) {
+        showToast(`No CINs or LLPINs found in "${file.name}".`);
+        return;
+      }
+
+      inputText.value = ids.join('\n');
+      updateLineCount();
+      const colNote = columnLabel ? ` (column: "${columnLabel}")` : '';
+      showToast(`Loaded ${ids.length} ${ids.length === 1 ? 'identifier' : 'identifiers'} from ${file.name}${colNote}.`);
+      runCheck();
+    };
+    reader.onerror = () => {
+      showToast(`Could not read "${file.name}".`);
+    };
+    reader.readAsText(file);
+  }
+
   async function verifyCurrentBatchAgainstRegistry() {
     const proxyUrl = getProxyUrl();
     if (!proxyUrl || isVerifying) return;
@@ -440,6 +583,7 @@
 
     if (candidates.length === 0) return;
 
+    const CHUNK_SIZE = 40;
     isVerifying = true;
 
     for (const row of currentResults) {
@@ -449,61 +593,78 @@
     }
     renderTable();
 
+    let verifiedCount = 0;
+    let notFoundCount = 0;
+    let failedChunks = 0;
+    let lastErrorMsg = '';
+
     try {
-      const resp = await fetch(`${proxyUrl}/verify-batch`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifiers: candidates }),
-      });
+      for (let i = 0; i < candidates.length; i += CHUNK_SIZE) {
+        const chunk = candidates.slice(i, i + CHUNK_SIZE);
+        try {
+          const resp = await fetch(`${proxyUrl}/verify-batch`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ identifiers: chunk }),
+          });
 
-      const data = await resp.json().catch(() => null);
-      if (!resp.ok || !data || !Array.isArray(data.results)) {
-        const msg = (data && data.error) || `Proxy returned HTTP ${resp.status}`;
-        for (const row of currentResults) {
-          if (row.status === 'Valid') {
-            row.registryStatus = 'error';
-            row.registryMessage = msg;
-          }
-        }
-        showToast(`Registry lookup failed: ${msg}`);
-      } else {
-        const byId = new Map();
-        for (const item of data.results) {
-          byId.set(String(item.identifier || '').toUpperCase(), item);
-        }
-
-        let verifiedCount = 0;
-        let notFoundCount = 0;
-        for (const row of currentResults) {
-          if (row.status !== 'Valid') continue;
-          const match = byId.get(row.normalized);
-          if (!match) {
-            row.registryStatus = 'error';
-            row.registryMessage = 'No response returned for this ID (batch limit may apply).';
+          const data = await resp.json().catch(() => null);
+          if (!resp.ok || !data || !Array.isArray(data.results)) {
+            const msg = (data && data.error) || `Proxy returned HTTP ${resp.status}`;
+            failedChunks++;
+            lastErrorMsg = msg;
+            for (const row of currentResults) {
+              if (chunk.includes(row.normalized)) {
+                row.registryStatus = 'error';
+                row.registryMessage = msg;
+              }
+            }
             continue;
           }
-          row.registryStatus = match.registryStatus || 'error';
-          row.registryRecord = match.record || null;
-          row.registryMessage = match.message || null;
-          row.registrySource = match.source || 'data.gov.in';
-          row.registrySnapshotDate = match.snapshotDate || null;
-          if (row.registryStatus === 'verified') verifiedCount++;
-          if (row.registryStatus === 'not_found') notFoundCount++;
-        }
 
+          const byId = new Map();
+          for (const item of data.results) {
+            byId.set(String(item.identifier || '').toUpperCase(), item);
+          }
+
+          for (const row of currentResults) {
+            if (!chunk.includes(row.normalized)) continue;
+            const match = byId.get(row.normalized);
+            if (!match) {
+              row.registryStatus = 'error';
+              row.registryMessage = 'No response returned for this ID.';
+              continue;
+            }
+            row.registryStatus = match.registryStatus || 'error';
+            row.registryRecord = match.record || null;
+            row.registryMessage = match.message || null;
+            row.registrySource = match.source || 'data.gov.in';
+            row.registrySnapshotDate = match.snapshotDate || null;
+            if (row.registryStatus === 'verified') verifiedCount++;
+            if (row.registryStatus === 'not_found') notFoundCount++;
+          }
+        } catch (err) {
+          const msg = err && err.message ? err.message : 'Network or CORS error calling proxy.';
+          failedChunks++;
+          lastErrorMsg = msg;
+          for (const row of currentResults) {
+            if (chunk.includes(row.normalized)) {
+              row.registryStatus = 'error';
+              row.registryMessage = msg;
+            }
+          }
+        }
+        updateKpis();
+        renderTable();
+      }
+
+      if (failedChunks > 0 && verifiedCount === 0 && notFoundCount === 0) {
+        showToast(`Registry lookup failed: ${lastErrorMsg}`);
+      } else {
         showToast(
           `Registry check done: ${verifiedCount} verified, ${notFoundCount} not found.`
         );
       }
-    } catch (err) {
-      const msg = err && err.message ? err.message : 'Network or CORS error calling proxy.';
-      for (const row of currentResults) {
-        if (row.status === 'Valid') {
-          row.registryStatus = 'error';
-          row.registryMessage = msg;
-        }
-      }
-      showToast(`Could not reach proxy: ${msg}`);
     } finally {
       isVerifying = false;
       updateKpis();
@@ -556,6 +717,38 @@
   });
 
   checkBtn.addEventListener('click', runCheck);
+
+  uploadCsvBtn.addEventListener('click', () => {
+    csvFileInput.value = '';
+    csvFileInput.click();
+  });
+
+  csvFileInput.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    handleUploadedFile(file);
+  });
+
+  ['dragenter', 'dragover'].forEach((evt) => {
+    inputDropZone.addEventListener(evt, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      inputDropZone.classList.add('is-dragover');
+    });
+  });
+
+  ['dragleave', 'drop'].forEach((evt) => {
+    inputDropZone.addEventListener(evt, (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (evt === 'dragleave' && inputDropZone.contains(e.relatedTarget)) return;
+      inputDropZone.classList.remove('is-dragover');
+    });
+  });
+
+  inputDropZone.addEventListener('drop', (e) => {
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    handleUploadedFile(file);
+  });
 
   sampleBtn.addEventListener('click', () => {
     inputText.value = SAMPLE_DATA;
