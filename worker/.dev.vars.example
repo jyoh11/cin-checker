@@ -1,3 +1,4 @@
-# Copy this file to .dev.vars for local testing with `wrangler dev`.
+# Copy this file to .dev.vars for local testing with `wrangler.cmd dev`.
 # NEVER commit .dev.vars to GitHub!
+FILESURE_API_KEY=fsk_test_your_filesure_key_here
 DATA_GOV_API_KEY=your_data_gov_in_api_key_here
