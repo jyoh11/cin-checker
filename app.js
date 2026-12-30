@@ -718,14 +718,11 @@
 
   checkBtn.addEventListener('click', runCheck);
 
-  uploadCsvBtn.addEventListener('click', () => {
-    csvFileInput.value = '';
-    csvFileInput.click();
-  });
-
   csvFileInput.addEventListener('change', (e) => {
     const file = e.target.files && e.target.files[0];
     handleUploadedFile(file);
+    // Reset so selecting the exact same CSV file again still fires 'change'
+    csvFileInput.value = '';
   });
 
   ['dragenter', 'dragover'].forEach((evt) => {
