@@ -79,7 +79,7 @@
 
   function updateFooterModeNote() {
     footerModeNote.textContent = getProxyUrl()
-      ? 'Cross-checked automatically against authorized MCA registry records.'
+      ? 'Cross-checked automatically against authorized data.gov.in MCA records.'
       : 'Format checks run locally in your browser.';
   }
 
@@ -215,38 +215,10 @@
         : '';
       return `${nameHtml}${metaHtml}`;
     }
-      if (row.registryStatus === 'not_found') {
-        const sourceLabel = row.registrySource || 'registry';
-        return (
-          `<span class="badge badge-notfound">Not found</span>` +
-          `<a class="mca-link" href="${escapeHtml(DEFAULT_MCA_PORTAL)}" target="_blank" rel="noopener noreferrer">Check on MCA ↗</a>`
-        );
-      }
-    if (row.registryStatus === 'sandbox_only') {
+    if (row.registryStatus === 'not_found' || row.registryStatus === 'sandbox_only' || row.registryStatus === 'paid_required' || row.registryStatus === 'unsupported') {
       return (
-        '<span class="badge badge-neutral">Outside sandbox</span><br />' +
-        `<button type="button" class="btn-llp-verify" data-verify-id="${escapeHtml(row.normalized)}">Verify LLPIN</button><br />` +
+        '<span class="badge badge-notfound">Not in snapshot</span>' +
         `<a class="mca-link" href="${escapeHtml(DEFAULT_MCA_PORTAL)}" target="_blank" rel="noopener noreferrer">Check on MCA ↗</a>`
-      );
-    }
-    if (row.registryStatus === 'paid_required') {
-      return (
-        '<span class="badge badge-neutral">On-demand</span><br />' +
-        `<button type="button" class="btn-llp-verify" data-verify-id="${escapeHtml(row.normalized)}">Verify LLPIN (₹5)</button><br />` +
-        `<a class="mca-link" href="${escapeHtml(DEFAULT_MCA_PORTAL)}" target="_blank" rel="noopener noreferrer">Check on MCA ↗</a>`
-      );
-    }
-    if (row.registryStatus === 'unsupported') {
-      if (row.entityKind === 'LLP') {
-        return (
-          '<span class="badge badge-neutral">Manual check</span>' +
-          '<span class="reg-meta">No public data.gov.in API for LLPs</span>' +
-          `<a class="mca-link" href="${escapeHtml(DEFAULT_MCA_PORTAL)}" target="_blank" rel="noopener noreferrer">Verify on MCA ↗</a>`
-        );
-      }
-      return (
-        '<span class="badge badge-neutral">Manual check</span>' +
-        `<a class="mca-link" href="${escapeHtml(DEFAULT_MCA_PORTAL)}" target="_blank" rel="noopener noreferrer">Verify on MCA ↗</a>`
       );
     }
     if (row.registryStatus === 'error') {
@@ -318,29 +290,8 @@
       ].filter(Boolean);
       return `<div class="detail-registry-card">${lines.join('<br />')}</div>`;
     }
-    if (row.registryStatus === 'not_found') {
-      const sourceLabel = row.registrySource || 'registry';
-      return `<div class="detail-registry-card"><strong>Not found in ${escapeHtml(sourceLabel)}.</strong> ${escapeHtml(
-        row.registryMessage || ''
-      )} Double-check on the official <a class="mca-link" href="${escapeHtml(
-        DEFAULT_MCA_PORTAL
-      )}" target="_blank" rel="noopener noreferrer">MCA Master Data portal ↗</a>.</div>`;
-    }
-    if (row.registryStatus === 'sandbox_only' || row.registryStatus === 'paid_required') {
-      return `<div class="detail-registry-card"><strong>Manual or on-demand check.</strong> ${escapeHtml(
-        row.registryMessage || 'Click "Verify LLPIN" to query this specific LLPIN via FileSure.'
-      )} You can also check it on the official <a class="mca-link" href="${escapeHtml(
-        DEFAULT_MCA_PORTAL
-      )}" target="_blank" rel="noopener noreferrer">MCA Master Data portal ↗</a>.</div>`;
-    }
-    if (row.registryStatus === 'unsupported') {
-      const msg =
-        row.entityKind === 'LLP'
-          ? 'The public data.gov.in Company Master Data API only covers companies (CINs), not LLPs.'
-          : (row.registryMessage || 'Automated lookup is unavailable for this identifier.');
-      return `<div class="detail-registry-card"><strong>Manual verification required.</strong> ${escapeHtml(
-        msg
-      )} Check this ID live on the official <a class="mca-link" href="${escapeHtml(
+    if (row.registryStatus === 'not_found' || row.registryStatus === 'sandbox_only' || row.registryStatus === 'paid_required' || row.registryStatus === 'unsupported') {
+      return `<div class="detail-registry-card"><strong>Not in snapshot.</strong> This identifier was not found in the data.gov.in MCA snapshot. Double-check on the official <a class="mca-link" href="${escapeHtml(
         DEFAULT_MCA_PORTAL
       )}" target="_blank" rel="noopener noreferrer">MCA Master Data portal ↗</a>.</div>`;
     }
@@ -433,7 +384,7 @@
         }
       } else if (row.registryStatus === 'not_found') {
         notesHtml =
-          `<ul class="reason-list"><li>Valid format, but not found in ${escapeHtml(row.registrySource || 'the MCA registry')}.</li></ul>`;
+          '<ul class="reason-list"><li>Valid format, but not in the data.gov.in snapshot.</li></ul>';
       }
 
       htmlParts.push(`
@@ -880,77 +831,7 @@
     renderTable();
   });
 
-  async function verifySingleLlpinOnDemand(identifier, btnEl) {
-    const proxyUrl = getProxyUrl();
-    if (!proxyUrl || !identifier) return;
-
-    if (btnEl) btnEl.disabled = true;
-    for (const row of currentResults) {
-      if (row.normalized === identifier) {
-        row.registryStatus = 'checking';
-      }
-    }
-    renderTable();
-
-    try {
-      const resp = await fetch(`${proxyUrl}/verify-batch`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifiers: [identifier], allowPaidLlp: true }),
-      });
-      const data = await resp.json().catch(() => null);
-      const match = data && Array.isArray(data.results) ? data.results[0] : null;
-      if (!resp.ok || !match) {
-        const msg = (data && data.error) || `Proxy returned HTTP ${resp.status}`;
-        for (const row of currentResults) {
-          if (row.normalized === identifier) {
-            row.registryStatus = 'error';
-            row.registryMessage = msg;
-          }
-        }
-        showToast(`LLPIN check failed: ${msg}`);
-        return;
-      }
-
-      for (const row of currentResults) {
-        if (row.normalized !== identifier) continue;
-        row.registryStatus = match.registryStatus || 'error';
-        row.registryRecord = match.record || null;
-        row.registryMessage = match.message || null;
-        row.registrySource = match.source || 'FileSure API';
-        row.registrySnapshotDate = match.snapshotDate || null;
-      }
-
-      if (match.registryStatus === 'verified') {
-        showToast(`Verified ${identifier} via ${match.source || 'FileSure API'}.`);
-      } else if (match.registryStatus === 'not_found') {
-        showToast(`${identifier} was not found in the MCA registry.`);
-      } else {
-        showToast(match.message || `Could not verify ${identifier}.`);
-      }
-    } catch (err) {
-      const msg = err && err.message ? err.message : 'Network error calling proxy.';
-      for (const row of currentResults) {
-        if (row.normalized === identifier) {
-          row.registryStatus = 'error';
-          row.registryMessage = msg;
-        }
-      }
-      showToast(`LLPIN check failed: ${msg}`);
-    } finally {
-      updateKpis();
-      renderTable();
-    }
-  }
-
   resultsBody.addEventListener('click', (e) => {
-    const verifyBtn = e.target.closest('button.btn-llp-verify');
-    if (verifyBtn) {
-      e.stopPropagation();
-      const id = verifyBtn.getAttribute('data-verify-id');
-      verifySingleLlpinOnDemand(id, verifyBtn);
-      return;
-    }
     if (e.target.closest('a')) return;
     const tr = e.target.closest('tr.result-row');
     if (!tr) return;
