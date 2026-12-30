@@ -66,7 +66,8 @@
   let activeFilter = 'all';
   let expandedIndex = null;
   let toastTimer = null;
-  let isVerifying = false;
+  let activeVerifyController = null;
+  let activeVerifyToken = 0;
 
   function normalizeBaseUrl(raw) {
     return String(raw || '').trim().replace(/\/+$/, '');
@@ -572,9 +573,21 @@
     reader.readAsText(file);
   }
 
+  function cancelActiveVerification() {
+    activeVerifyToken++;
+    if (activeVerifyController) {
+      try {
+        activeVerifyController.abort();
+      } catch {
+        // Ignore abort errors
+      }
+      activeVerifyController = null;
+    }
+  }
+
   async function verifyCurrentBatchAgainstRegistry(onlyErrors = false) {
     const proxyUrl = getProxyUrl();
-    if (!proxyUrl || isVerifying) return;
+    if (!proxyUrl) return;
 
     const candidates = Array.from(
       new Set(
@@ -586,8 +599,11 @@
 
     if (candidates.length === 0) return;
 
-    const CHUNK_SIZE = 40;
-    isVerifying = true;
+    // Cancel any previous in-flight verification so new checks never get stuck at "Unverified"
+    cancelActiveVerification();
+    const myToken = activeVerifyToken;
+
+    const CHUNK_SIZE = 5;
     retryFailedBtn.disabled = true;
 
     for (const row of currentResults) {
@@ -604,13 +620,27 @@
 
     try {
       for (let i = 0; i < candidates.length; i += CHUNK_SIZE) {
+        if (myToken !== activeVerifyToken) return;
+
         const chunk = candidates.slice(i, i + CHUNK_SIZE);
+        const chunkController = new AbortController();
+        activeVerifyController = chunkController;
+        let timedOut = false;
+        const timeoutId = setTimeout(() => {
+          timedOut = true;
+          chunkController.abort();
+        }, 25000);
+
         try {
           const resp = await fetch(`${proxyUrl}/verify-batch`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ identifiers: chunk }),
+            signal: chunkController.signal,
           });
+          clearTimeout(timeoutId);
+
+          if (myToken !== activeVerifyToken) return;
 
           const data = await resp.json().catch(() => null);
           if (!resp.ok || !data || !Array.isArray(data.results)) {
@@ -648,7 +678,13 @@
             if (row.registryStatus === 'not_found') notFoundCount++;
           }
         } catch (err) {
-          const msg = err && err.message ? err.message : 'Network or CORS error calling proxy.';
+          clearTimeout(timeoutId);
+          if (myToken !== activeVerifyToken) return;
+          if (err && err.name === 'AbortError' && !timedOut) return;
+
+          const msg = timedOut
+            ? 'data.gov.in timed out — click Retry failed to try again.'
+            : (err && err.message ? err.message : 'Network or CORS error calling proxy.');
           failedChunks++;
           lastErrorMsg = msg;
           for (const row of currentResults) {
@@ -662,6 +698,8 @@
         renderTable();
       }
 
+      if (myToken !== activeVerifyToken) return;
+
       if (failedChunks > 0 && verifiedCount === 0 && notFoundCount === 0) {
         showToast(`Registry lookup failed: ${lastErrorMsg}`);
       } else {
@@ -670,10 +708,12 @@
         );
       }
     } finally {
-      isVerifying = false;
-      retryFailedBtn.disabled = false;
-      updateKpis();
-      renderTable();
+      if (myToken === activeVerifyToken) {
+        activeVerifyController = null;
+        retryFailedBtn.disabled = false;
+        updateKpis();
+        renderTable();
+      }
     }
   }
 
@@ -759,6 +799,8 @@
   });
 
   clearBtn.addEventListener('click', () => {
+    cancelActiveVerification();
+    retryFailedBtn.disabled = false;
     inputText.value = '';
     currentResults = [];
     expandedIndex = null;
