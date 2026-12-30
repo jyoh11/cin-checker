@@ -3,7 +3,6 @@
 
   const checker = window.CINChecker;
   const appConfig = window.CIN_CHECKER_CONFIG || {};
-  const STORAGE_KEY = 'cin_checker_proxy_url';
   const DEFAULT_MCA_PORTAL =
     appConfig.mcaPortalUrl || 'https://www.mca.gov.in/content/mca/global/en/mca/master-data/MDS.html';
 
@@ -42,17 +41,6 @@
   const toastEl = document.getElementById('toast');
   const filterChips = Array.from(document.querySelectorAll('.chip'));
 
-  // Registry proxy controls
-  const registryBar = document.getElementById('registryBar');
-  const registryStatusText = document.getElementById('registryStatusText');
-  const toggleConfigBtn = document.getElementById('toggleConfigBtn');
-  const verifyRegistryBtn = document.getElementById('verifyRegistryBtn');
-  const registryConfig = document.getElementById('registryConfig');
-  const proxyUrlInput = document.getElementById('proxyUrlInput');
-  const saveProxyBtn = document.getElementById('saveProxyBtn');
-  const resetProxyBtn = document.getElementById('resetProxyBtn');
-  const proxyFeedback = document.getElementById('proxyFeedback');
-
   // Tabs
   const tabBtnChecker = document.getElementById('tabBtnChecker');
   const tabBtnReference = document.getElementById('tabBtnReference');
@@ -80,50 +68,14 @@
     return String(raw || '').trim().replace(/\/+$/, '');
   }
 
-  function getStoredProxyUrl() {
-    try {
-      return normalizeBaseUrl(localStorage.getItem(STORAGE_KEY) || '');
-    } catch {
-      return '';
-    }
-  }
-
   function getProxyUrl() {
-    return getStoredProxyUrl() || normalizeBaseUrl(appConfig.registryApiUrl || '');
+    return normalizeBaseUrl(appConfig.registryApiUrl || '');
   }
 
-  function setStoredProxyUrl(url) {
-    try {
-      if (url) localStorage.setItem(STORAGE_KEY, url);
-      else localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Ignore storage errors (e.g. private browsing)
-    }
-  }
-
-  function updateRegistryBarUi() {
-    const url = getProxyUrl();
-    if (url) {
-      registryBar.classList.add('is-connected');
-      registryStatusText.innerHTML =
-        `<strong>Registry check:</strong> Connected to <code>${escapeHtml(url)}</code> (data.gov.in proxy).`;
-      verifyRegistryBtn.hidden = currentResults.length === 0;
-      footerModeNote.textContent = 'Registry lookups run via your configured data.gov.in proxy.';
-    } else {
-      registryBar.classList.remove('is-connected');
-      registryStatusText.innerHTML =
-        '<strong>Registry check:</strong> Not connected — showing offline format checks only.';
-      verifyRegistryBtn.hidden = true;
-      footerModeNote.textContent =
-        'Format checks run locally; configure the proxy above to cross-check authorized data.gov.in records.';
-    }
-  }
-
-  function setProxyFeedback(message, kind) {
-    proxyFeedback.hidden = !message;
-    proxyFeedback.textContent = message || '';
-    proxyFeedback.classList.remove('ok', 'err');
-    if (kind) proxyFeedback.classList.add(kind);
+  function updateFooterModeNote() {
+    footerModeNote.textContent = getProxyUrl()
+      ? 'Cross-checked automatically against authorized data.gov.in MCA records.'
+      : 'Format checks run locally in your browser.';
   }
 
   function escapeHtml(str) {
@@ -489,8 +441,6 @@
     if (candidates.length === 0) return;
 
     isVerifying = true;
-    verifyRegistryBtn.disabled = true;
-    verifyRegistryBtn.textContent = 'Checking...';
 
     for (const row of currentResults) {
       if (row.status === 'Valid') {
@@ -556,8 +506,6 @@
       showToast(`Could not reach proxy: ${msg}`);
     } finally {
       isVerifying = false;
-      verifyRegistryBtn.disabled = false;
-      verifyRegistryBtn.textContent = 'Verify on data.gov.in';
       updateKpis();
       renderTable();
     }
@@ -572,7 +520,7 @@
     if (currentResults.length === 0) {
       resultsSection.hidden = true;
       introChecks.hidden = false;
-      updateRegistryBarUi();
+      updateFooterModeNote();
       inputText.focus();
       showToast('Paste at least one CIN or LLPIN to check.');
       return;
@@ -580,7 +528,7 @@
 
     introChecks.hidden = true;
     resultsSection.hidden = false;
-    updateRegistryBarUi();
+    updateFooterModeNote();
     updateKpis();
     renderTable();
 
@@ -598,53 +546,6 @@
     e.preventDefault();
     switchTab('checker');
   });
-
-  toggleConfigBtn.addEventListener('click', () => {
-    registryConfig.hidden = !registryConfig.hidden;
-    if (!registryConfig.hidden) {
-      proxyUrlInput.value = getProxyUrl();
-      proxyUrlInput.focus();
-    }
-  });
-
-  saveProxyBtn.addEventListener('click', async () => {
-    const cleaned = normalizeBaseUrl(proxyUrlInput.value);
-    if (!cleaned || !/^https?:\/\//i.test(cleaned)) {
-      setProxyFeedback('Enter a valid http(s) Worker URL (e.g. https://cin-checker-proxy.xxx.workers.dev).', 'err');
-      return;
-    }
-
-    setProxyFeedback('Testing proxy connection...', '');
-    try {
-      const resp = await fetch(`${cleaned}/health`);
-      const data = await resp.json().catch(() => null);
-      if (!resp.ok || !data || !data.ok) {
-        setProxyFeedback(`Health check failed (HTTP ${resp.status}). Check your Worker deployment.`, 'err');
-        return;
-      }
-      setStoredProxyUrl(cleaned);
-      updateRegistryBarUi();
-      if (!data.hasApiKey) {
-        setProxyFeedback('Proxy reachable, but DATA_GOV_API_KEY secret is not set yet.', 'err');
-      } else if (!data.hasDefaultResource && (!data.configuredStates || data.configuredStates.length === 0)) {
-        setProxyFeedback('Proxy reachable & API key set, but no DATA_GOV_RESOURCE_ID is configured yet.', 'err');
-      } else {
-        setProxyFeedback('Connected to data.gov.in proxy and ready to verify CINs.', 'ok');
-        showToast('Registry proxy connected.');
-      }
-    } catch {
-      setProxyFeedback('Could not reach that URL (check URL spelling and CORS ALLOWED_ORIGIN setting).', 'err');
-    }
-  });
-
-  resetProxyBtn.addEventListener('click', () => {
-    setStoredProxyUrl('');
-    proxyUrlInput.value = '';
-    setProxyFeedback('Cleared saved proxy URL.', '');
-    updateRegistryBarUi();
-  });
-
-  verifyRegistryBtn.addEventListener('click', verifyCurrentBatchAgainstRegistry);
 
   inputText.addEventListener('input', updateLineCount);
   inputText.addEventListener('keydown', (e) => {
@@ -671,7 +572,7 @@
     filterChips.forEach((c) => c.classList.toggle('active', c.dataset.filter === 'all'));
     resultsSection.hidden = true;
     introChecks.hidden = false;
-    updateRegistryBarUi();
+    updateFooterModeNote();
     updateLineCount();
     inputText.focus();
   });
@@ -734,6 +635,6 @@
   });
 
   renderReferenceTables();
-  updateRegistryBarUi();
+  updateFooterModeNote();
   updateLineCount();
 })();
